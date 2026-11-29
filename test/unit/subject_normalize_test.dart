@@ -71,4 +71,16 @@ void main() {
       );
     });
   });
+
+  group('stripReplyPrefixes', () {
+    test('null and blank give empty', () {
+      expect(stripReplyPrefixes(null), '');
+      expect(stripReplyPrefixes('  '), '');
+    });
+
+    test('removes stacked prefixes but keeps case and tokens', () {
+      expect(stripReplyPrefixes('Re: AW: Fwd: Bug #12 [x]'), 'Bug #12 [x]');
+      expect(stripReplyPrefixes('  Weekly Deals '), 'Weekly Deals');
+    });
+  });
 }

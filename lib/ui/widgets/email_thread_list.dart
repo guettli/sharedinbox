@@ -14,6 +14,7 @@ import 'package:sharedinbox/di.dart';
 import 'package:sharedinbox/ui/screens/email_action_helpers.dart';
 import 'package:sharedinbox/ui/screens/email_detail_nav.dart';
 import 'package:sharedinbox/ui/widgets/app_snackbar.dart';
+import 'package:sharedinbox/ui/widgets/similar_threads.dart';
 import 'package:sharedinbox/ui/widgets/swipe_tree/swipe_action_menu.dart';
 import 'package:sharedinbox/ui/widgets/swipe_tree/swipe_tree_node.dart';
 import 'package:sharedinbox/ui/widgets/thread_tile.dart';
@@ -122,11 +123,14 @@ class EmailThreadListController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void selectAll() {
+  /// Adds [threads] to the selection (e.g. "all mails from this sender").
+  void selectThreads(Iterable<EmailThread> threads) {
     final before = _selected.length;
-    _selected.addAll(_threads.map((t) => t.threadId));
+    _selected.addAll(threads.map((t) => t.threadId));
     if (_selected.length != before) notifyListeners();
   }
+
+  void selectAll() => selectThreads(_threads);
 
   /// Called by [EmailThreadList] whenever the visible threads change. Drops
   /// any selected ids that no longer appear in the list. Hosts should not
@@ -315,7 +319,7 @@ class _EmailThreadListState extends ConsumerState<EmailThreadList> {
     }
     final hasMore =
         widget.hasMore ?? (widget.enablePagination && threads.length == _limit);
-    return ListView.builder(
+    final list = ListView.builder(
       itemCount: threads.length + (hasMore ? 1 : 0),
       itemBuilder: (ctx, i) {
         if (i == threads.length) {
@@ -330,6 +334,36 @@ class _EmailThreadListState extends ConsumerState<EmailThreadList> {
         return _tileFor(threads[i]);
       },
     );
+    final anchor = _singleSelected(threads);
+    // Always the same Column so the ListView keeps its scroll position when
+    // the bar appears. The bar sits below the list: rows above it don't
+    // shift under the finger that just long-pressed.
+    return Column(
+      children: [
+        Expanded(child: list),
+        if (anchor != null)
+          SimilarThreadsBar(
+            anchor: anchor,
+            threads: threads,
+            hasMore: hasMore,
+            onSelect: widget.controller.selectThreads,
+          ),
+      ],
+    );
+  }
+
+  /// The selected thread when exactly one is selected — the state a long
+  /// press leaves — so [SimilarThreadsBar] can offer its sender's other mails.
+  /// Null while a batch action runs: it clears the selection when done, which
+  /// would silently drop threads added from the bar meanwhile.
+  EmailThread? _singleSelected(List<EmailThread> threads) {
+    if (widget.controller.isBusy) return null;
+    if (widget.controller.selectionCount != 1) return null;
+    final id = widget.controller.selectedIds.first;
+    for (final t in threads) {
+      if (t.threadId == id) return t;
+    }
+    return null;
   }
 
   Widget _tileFor(EmailThread t) {
