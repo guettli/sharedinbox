@@ -19,7 +19,8 @@ const _newDeck = '';
 /// [deckId], else the deck last used here), the front (empty, focused), the
 /// back (preset [back], e.g. text selected in a mail) and tags. Then
 /// "Card added" with a way to study the deck, unless [offerStudy] is false
-/// (already on its study screen).
+/// (already on the study screen of [deckId]: then nothing, as the card shows
+/// up there, unless it went to another deck).
 Future<void> addCardWithDialog(
   BuildContext context,
   WidgetRef ref, {
@@ -52,7 +53,9 @@ Future<void> addCardWithDialog(
     return;
   }
   if (!offerStudy) {
-    messenger.show('Card added');
+    // On the deck's study screen the new card shows up at once, so a
+    // snackbar would only cover "Show answer"; say so only for another deck.
+    if (card.deckId != deckId) messenger.show('Card added');
     return;
   }
   messenger.show(
