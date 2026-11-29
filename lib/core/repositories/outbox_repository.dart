@@ -17,7 +17,9 @@ abstract class OutboxRepository {
   /// supplied [sender]. Rows whose sender call returns normally are deleted;
   /// rows that throw [PermanentSendException] are marked `failed`; any other
   /// exception is recorded with exponential backoff for the next attempt.
-  /// Returns the number of rows successfully sent.
+  /// Only rows whose next attempt time is null or has passed are sent; once
+  /// one of them was sent, rows still in backoff follow, oldest first, until
+  /// one fails again. Returns the number of rows successfully sent.
   ///
   /// When [observer] is supplied it is notified of each outcome so callers
   /// (e.g. the [EmailRepository] flush wrapper) can mirror the events into the
