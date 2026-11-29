@@ -6,12 +6,15 @@ import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:sharedinbox/core/encrypted_objects/envelope.dart';
+import 'package:sharedinbox/core/models/email.dart';
 import 'package:sharedinbox/core/models/entry.dart';
 import 'package:sharedinbox/core/services/image_shrink_service.dart';
 import 'package:sharedinbox/data/repositories/mail_object_blobs.dart';
 import 'package:sharedinbox/di.dart';
+import 'package:sharedinbox/ui/screens/email_detail_screen.dart';
 
 import 'entries_fakes.dart';
+import 'helpers.dart';
 
 Future<FakeEntryRepository> _pump(
   WidgetTester tester, {
@@ -32,6 +35,21 @@ Future<FakeEntryRepository> _pump(
   await tester.tap(find.text('Old title'));
   await tester.pumpAndSettle();
   return repo;
+}
+
+/// Finds only [mail], by its Message-ID `<m1@example.com>`.
+class _OneMailRepository extends FakeEmailRepository {
+  _OneMailRepository(this.mail) : super(emails: [mail]);
+
+  final Email mail;
+
+  @override
+  Future<Email?> findEmailByMessageId(
+    String accountId,
+    String messageId, {
+    String? preferMailboxPath,
+  }) async =>
+      messageId == '<m1@example.com>' ? mail : null;
 }
 
 /// Blobs in memory; [putBlob] throws [error] if set.
@@ -491,5 +509,42 @@ void main() {
       );
       expect(blobs.puts, isEmpty);
     });
+  });
+
+  testWidgets('a note on a mail shows the mail and opens it', (tester) async {
+    final mail = testEmail(subject: 'Project kickoff');
+    final repo = FakeEntryRepository([
+      testEntry(
+        'e1',
+        title: 'On the mail',
+        links: ['<m1@example.com>', '<gone@example.com>', '<m1@example.com>'],
+      ),
+    ]);
+    await pumpEntriesApp(
+      tester,
+      repo: repo,
+      store: FakeConflictStore({}),
+      emailRepository: _OneMailRepository(mail),
+    );
+    await tester.tap(find.text('On the mail'));
+    await tester.pumpAndSettle();
+
+    final gone = find.byKey(const Key('entryLinkedMail-<gone@example.com>'));
+    expect(
+      find.descendant(of: gone, matching: find.text('Mail not on this device')),
+      findsOneWidget,
+    );
+    final chip = find.byKey(const Key('entryLinkedMail-<m1@example.com>'));
+    expect(
+      find.descendant(of: chip, matching: find.text('Project kickoff')),
+      findsOneWidget,
+    );
+    expect(chip, findsOneWidget); // a duplicate link gives one chip
+    await tester.tap(chip);
+    await tester.pumpAndSettle();
+    final detail = tester.widget<EmailDetailScreen>(
+      find.byType(EmailDetailScreen),
+    );
+    expect(detail.emailId, mail.id);
   });
 }
