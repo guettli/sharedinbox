@@ -199,11 +199,12 @@ void main() {
       await tester.pumpAndSettle();
 
       // Not set up: the entries screen leads to personal data.
-      expect(find.text('Entries'), findsOneWidget);
+      expect(find.widgetWithText(AppBar, 'Notes'), findsOneWidget);
       expect(find.byKey(const Key('entriesOpenPersonalData')), findsOneWidget);
       // Pushed, so back returns to where the drawer was opened.
       expect(
-        Navigator.of(tester.element(find.text('Entries'))).canPop(),
+        Navigator.of(tester.element(find.widgetWithText(AppBar, 'Notes')))
+            .canPop(),
         isTrue,
       );
     });

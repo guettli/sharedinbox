@@ -231,7 +231,7 @@ c texts | grep -o "'[A-Z0-9-]\{39\}'"           # the recovery key
 c click name='I saved it' role='push button'
 c fill name='Last group' text=XXXX               # its last group
 c click name=Done role='push button'
-c click name=Entries contains=1 role='push button'   # Notes/Todos/Journal/Cards
+c click name='todos, journal and flash cards' contains=1 role='push button'  # the Notes tile
 ```
 
 The tabs are unnamed panels: switch with `c tap` on their label (y=79). The

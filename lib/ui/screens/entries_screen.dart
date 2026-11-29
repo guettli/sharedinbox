@@ -53,7 +53,7 @@ class EntriesScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Entries'),
+        title: const Text('Notes'),
         actions: [_conflictsBadge(context, ref)],
       ),
       body: PersonalDataGate(

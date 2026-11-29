@@ -82,6 +82,14 @@ void main() {
     await tester.tap(find.byKey(const Key('studyAddCard')));
     await tester.pumpAndSettle();
     expect(find.text('New card'), findsOneWidget);
+
+    await tester.enterText(find.byKey(const Key('newCardFront')), 'Perro');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('newCardSave')));
+    await tester.pumpAndSettle();
+    // Added to this deck: no snackbar over "Show answer" (the card shows).
+    expect(find.text('New card'), findsNothing);
+    expect(find.text('Card added'), findsNothing);
   });
 
   testWidgets('the front first; Show answer reveals the back and 4 ratings',

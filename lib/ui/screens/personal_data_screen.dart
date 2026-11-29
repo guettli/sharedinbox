@@ -960,8 +960,8 @@ class _UnlockedViewState extends ConsumerState<_UnlockedView> {
         ListTile(
           key: const Key('entriesTile'),
           leading: const Icon(Icons.notes),
-          title: const Text('Entries'),
-          subtitle: const Text('Notes, todos and journal'),
+          title: const Text('Notes'),
+          subtitle: const Text('Notes, todos, journal and flash cards'),
           trailing: const Icon(Icons.chevron_right),
           onTap: () => context.push('/accounts/${widget.accountId}/entries'),
         ),
@@ -969,7 +969,7 @@ class _UnlockedViewState extends ConsumerState<_UnlockedView> {
           key: const Key('exportPersonalData'),
           leading: const Icon(Icons.download),
           title: const Text('Export personal data'),
-          subtitle: const Text('Entries and images as a ZIP of Markdown files'),
+          subtitle: const Text('Notes and images as a ZIP of Markdown files'),
           trailing: _exporting
               ? const SizedBox.square(
                   dimension: 24,
