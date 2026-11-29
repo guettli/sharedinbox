@@ -81,6 +81,26 @@ void main() {
     expect(q.scheduleOf('n2'), isNull);
   });
 
+  test('an undone new card survives the next store update', () {
+    final q = StudyQueue(newLeft: 20)..mergeNew(['n1']);
+    _rateCurrent(q, CardState.learning, _now + 10 * _min);
+    // The store sees the rating: n1 is no longer new.
+    q.mergeNew(const []);
+    expect(q.undo(), 'n1');
+    // Before and after the store sees the undo, n1 is new and current.
+    q.mergeNew(const []);
+    expect(q.current(_now), 'n1');
+    expect(q.counts(_now).newCards, 1);
+    q.mergeNew(['n1', 'n2']);
+    expect(q.current(_now), 'n1');
+    expect(q.counts(_now).newCards, 2);
+    // Rated again, it leaves the new cards for good.
+    _rateCurrent(q, CardState.review, _now + _day);
+    q.mergeNew(['n1', 'n2']);
+    expect(q.current(_now), 'n2');
+    expect(q.counts(_now).newCards, 1);
+  });
+
   test('undo is a stack and restores the schedule from before', () {
     final before = _s(CardState.review, _now - _min);
     final q = StudyQueue(newLeft: 20)
