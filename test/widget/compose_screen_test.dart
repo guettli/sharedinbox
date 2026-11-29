@@ -921,7 +921,10 @@ void main() {
         await tester.pump(const Duration(seconds: 4));
         await tester.pump(const Duration(seconds: 1));
         expect(
-          find.text('Queued — will retry: SMTP connect/auth timed out'),
+          find.text(
+            'Not sent yet, kept in the outbox. The mail server did not '
+            'answer in time. Will retry automatically.',
+          ),
           findsOneWidget,
         );
         await tester.pump(const Duration(seconds: 6));

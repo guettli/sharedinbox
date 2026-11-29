@@ -195,14 +195,71 @@ void main() {
       final emails = FakeEmailRepository()
         ..sendNowResult = const SendNowResult(
           SendNowOutcome.transientFailed,
-          message: 'Connection refused',
+          message: 'SocketException: Connection refused '
+              '(OS Error: Connection refused, errno = 111)',
         );
 
       await _pumpAndTapRetry(tester, repo: repo, emails: emails);
       expect(
-        find.text('Send failed, will retry: Connection refused'),
+        find.text(
+          'Not sent yet. Could not reach the mail server. '
+          'Will send automatically once it is reachable.',
+        ),
         findsOneWidget,
       );
+    },
+  );
+
+  testWidgets(
+    'retry shows an unfamiliar transient error as it is',
+    (tester) async {
+      final repo = _RecordingOutboxRepository();
+      repo.messages.add(_pendingPing(7));
+      final emails = FakeEmailRepository()
+        ..sendNowResult = const SendNowResult(
+          SendNowOutcome.transientFailed,
+          message: '451 greylisted',
+        );
+
+      await _pumpAndTapRetry(tester, repo: repo, emails: emails);
+      expect(
+        find.text('Send failed, will retry: 451 greylisted'),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'a pending row offline says so in plain words; details keep the error',
+    (tester) async {
+      final repo = _RecordingOutboxRepository();
+      repo.messages.add(
+        OutboxMessage(
+          id: 11,
+          accountId: 'acc-1',
+          subject: 'Offline',
+          to: const ['carol@example.com'],
+          cc: const [],
+          createdAt: DateTime.utc(2026, 3, 4, 9),
+          attempts: 2,
+          status: 'pending',
+          lastError: 'SocketException: Could not connect to localhost:1025 '
+              '(OS Error: Connection refused, errno = 111)',
+        ),
+      );
+
+      await _pumpQueue(tester, repo: repo);
+      expect(
+        find.textContaining(
+          'Pending (attempts: 2): Could not reach the mail server.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('errno'), findsNothing);
+
+      await tester.tap(find.textContaining('tap for details'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('errno = 111'), findsWidgets);
     },
   );
 
