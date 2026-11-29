@@ -252,6 +252,7 @@ Entry testEntry(
   EntryTask? task,
   String? date,
   String accountId = 'acc-1',
+  List<String> links = const [],
 }) =>
     Entry(
       accountId: accountId,
@@ -264,6 +265,7 @@ Entry testEntry(
       hasConflict: conflict,
       task: task,
       date: date,
+      links: links,
     );
 
 /// A [MailObjectStore] serving the versions of items in conflict (#1374);

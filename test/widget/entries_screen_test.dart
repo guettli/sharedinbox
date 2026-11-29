@@ -96,6 +96,31 @@ void main() {
     expect(find.text('No match.'), findsOneWidget);
   });
 
+  testWidgets('a todo shows its state, a note on a mail a mail icon',
+      (tester) async {
+    await _pump(
+      tester,
+      entries: [
+        testEntry('open', body: 'Pay rent', task: const EntryTask()),
+        testEntry('done', body: 'Buy milk', task: const EntryTask(done: true)),
+        testEntry('mail', body: 'Bring slides', links: ['<m1@example.com>']),
+        testEntry('plain', body: 'Idea'),
+      ],
+    );
+    final open = tester.widget<Icon>(find.byKey(const Key('entryTodo_open')));
+    final done = tester.widget<Icon>(find.byKey(const Key('entryTodo_done')));
+    expect(open.icon, Icons.radio_button_unchecked);
+    expect(done.icon, Icons.task_alt);
+    expect(
+      tester.widget<Text>(find.text('Buy milk')).style?.decoration,
+      TextDecoration.lineThrough,
+    );
+    expect(tester.widget<Text>(find.text('Pay rent')).style, isNull);
+    expect(find.byKey(const Key('entryOnMail_mail')), findsOneWidget);
+    expect(find.byKey(const Key('entryTodo_plain')), findsNothing);
+    expect(find.byKey(const Key('entryOnMail_plain')), findsNothing);
+  });
+
   testWidgets('a conflict shows an icon', (tester) async {
     await _pump(
       tester,
