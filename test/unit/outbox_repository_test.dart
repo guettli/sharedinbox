@@ -329,6 +329,83 @@ void main() {
       );
     });
 
+    group('rows in backoff', () {
+      final t0 = DateTime(2026, 1, 1, 12);
+
+      /// Queues [subjects] in order; the first [waiting] of them fail twice,
+      /// so they wait 2 minutes after t0 + 31 s.
+      Future<OutboxRepositoryImpl> seed(
+        List<String> subjects, {
+        required int waiting,
+      }) async {
+        final db = openTestDatabase();
+        await _seedAccount(db);
+        final repo = OutboxRepositoryImpl(db);
+        for (final subject in subjects.take(waiting)) {
+          await repo.enqueue(_accountId, _makeDraft(subject: subject));
+        }
+        for (final dt in [Duration.zero, const Duration(seconds: 31)]) {
+          await repo.flush(
+            _accountId,
+            (job) async => throw Exception('offline'),
+            now: t0.add(dt),
+          );
+        }
+        for (final subject in subjects.skip(waiting)) {
+          await repo.enqueue(_accountId, _makeDraft(subject: subject));
+        }
+        return repo;
+      }
+
+      test('follow once a due row got through, oldest first', () async {
+        final repo = await seed(['Old 1', 'Old 2', 'New'], waiting: 2);
+        final order = <String>[];
+        final sent = await repo.flush(
+          _accountId,
+          (job) async => order.add(job.draft.subject),
+          now: t0.add(const Duration(seconds: 40)),
+        );
+        expect(sent, 3);
+        expect(order, ['New', 'Old 1', 'Old 2']);
+        expect(await repo.observeOutbox(_accountId).first, isEmpty);
+      });
+
+      test('stay when no due row got through', () async {
+        final repo = await seed(['Old', 'New'], waiting: 1);
+        final tried = <String>[];
+        final sent = await repo.flush(
+          _accountId,
+          (job) async {
+            tried.add(job.draft.subject);
+            throw Exception('still offline');
+          },
+          now: t0.add(const Duration(seconds: 40)),
+        );
+        expect(sent, 0);
+        expect(tried, ['New']);
+        final old = (await repo.observeOutbox(_accountId).first)
+            .singleWhere((m) => m.subject == 'Old');
+        expect(old.attempts, 2);
+      });
+
+      test('the first one failing again stops the rest', () async {
+        final repo = await seed(['Stuck', 'Old', 'New'], waiting: 2);
+        final tried = <String>[];
+        final sent = await repo.flush(
+          _accountId,
+          (job) async {
+            tried.add(job.draft.subject);
+            if (job.draft.subject == 'Stuck') throw Exception('timeout');
+          },
+          now: t0.add(const Duration(seconds: 40)),
+        );
+        expect(sent, 1);
+        expect(tried, ['New', 'Stuck']);
+        final left = await repo.observeOutbox(_accountId).first;
+        expect(left.map((m) => m.subject), ['Stuck', 'Old']);
+      });
+    });
+
     test('flush picks up rows whose backoff has elapsed', () async {
       final db = openTestDatabase();
       await _seedAccount(db);

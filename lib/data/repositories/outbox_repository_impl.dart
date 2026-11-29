@@ -192,33 +192,51 @@ class OutboxRepositoryImpl implements OutboxRepository {
     OutboxFlushObserver? observer,
   }) async {
     final at = now ?? _clock();
-    // Pending rows whose next attempt time is null or has already passed.
     final rows = await (_db.select(_db.outbox)
           ..where(
-            (t) =>
-                t.accountId.equals(accountId) &
-                t.status.equals('pending') &
-                (t.nextAttemptAt.isNull() |
-                    t.nextAttemptAt.isSmallerOrEqualValue(at)),
+            (t) => t.accountId.equals(accountId) & t.status.equals('pending'),
           )
-          ..orderBy([(t) => OrderingTerm.asc(t.createdAt)]))
+          // createdAt may have whole-second precision: id breaks the tie.
+          ..orderBy([
+            (t) => OrderingTerm.asc(t.createdAt),
+            (t) => OrderingTerm.asc(t.id),
+          ]))
         .get();
-    if (rows.isEmpty) return 0;
+    // Rows whose next attempt time is null or has passed go first, oldest
+    // first. Once one of them got through, the link works: rows still
+    // waiting out their backoff go right after, instead of up to their whole
+    // backoff later (e.g. the server was down while the device stayed
+    // online, so no reconnect reset the backoff). The first of those that
+    // fails again stops that, so a message that keeps failing never holds
+    // up a fresh send for more than this one attempt.
+    bool due(OutboxRow r) =>
+        r.nextAttemptAt == null || !r.nextAttemptAt!.isAfter(at);
+    final dueRows = rows.where(due).toList();
+    if (dueRows.isEmpty) return 0;
 
     // The backoff counts from when the attempt failed, not from when the
     // flush started: a send that hung until its 50 s timeout was otherwise
     // rescheduled 30 s after the start, i.e. 20 s in the past (#1331). A
     // caller that pins [now] keeps one fixed clock for the whole flush.
     final failedAt = now == null ? _clock : () => at;
-    var sent = 0;
-    for (final selected in rows) {
+    Future<bool> send(OutboxRow selected) async {
       // Taken for edit right now: skip it, it is about to leave the outbox.
-      if (!_claimed.add(selected.id)) continue;
+      if (!_claimed.add(selected.id)) return false;
       try {
-        if (await _sendRow(selected.id, sender, failedAt, observer)) sent++;
+        return await _sendRow(selected.id, sender, failedAt, observer);
       } finally {
         _claimed.remove(selected.id);
       }
+    }
+
+    var sent = 0;
+    for (final row in dueRows) {
+      if (await send(row)) sent++;
+    }
+    if (sent == 0) return 0;
+    for (final row in rows.where((r) => !due(r))) {
+      if (!await send(row)) break;
+      sent++;
     }
     return sent;
   }
@@ -312,7 +330,10 @@ class OutboxRepositoryImpl implements OutboxRepository {
   Stream<List<OutboxMessage>> observeOutbox(String accountId) {
     return (_db.select(_db.outbox)
           ..where((t) => t.accountId.equals(accountId))
-          ..orderBy([(t) => OrderingTerm.asc(t.createdAt)]))
+          ..orderBy([
+            (t) => OrderingTerm.asc(t.createdAt),
+            (t) => OrderingTerm.asc(t.id),
+          ]))
         .watch()
         .map((rows) => rows.map(_rowToMessage).toList());
   }
@@ -320,7 +341,10 @@ class OutboxRepositoryImpl implements OutboxRepository {
   @override
   Stream<List<OutboxMessage>> observeAllOutbox() {
     return (_db.select(_db.outbox)
-          ..orderBy([(t) => OrderingTerm.asc(t.createdAt)]))
+          ..orderBy([
+            (t) => OrderingTerm.asc(t.createdAt),
+            (t) => OrderingTerm.asc(t.id),
+          ]))
         .watch()
         .map((rows) => rows.map(_rowToMessage).toList());
   }
