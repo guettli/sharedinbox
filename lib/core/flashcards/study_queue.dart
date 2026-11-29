@@ -53,10 +53,14 @@ class StudyQueue {
       ..addAll(fresh);
   }
 
-  /// The new cards of the deck, in creation order, from the store.
+  /// The new cards of the deck, in creation order, from the store. A card
+  /// rated in this session is left out, unless [undo] made it new again:
+  /// that one stays first, whatever the store says meanwhile.
   void mergeNew(Iterable<String> ids) {
+    final undone = _newIds.where(_touched.contains).toList();
     _newIds
       ..clear()
+      ..addAll(undone)
       ..addAll(ids.where((id) => !_touched.contains(id)));
   }
 

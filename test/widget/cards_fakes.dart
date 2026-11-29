@@ -167,8 +167,10 @@ class FakeCardRepository implements CardRepository {
       throw UnimplementedError();
 }
 
-/// A [ReviewRepository] with fixed due and new cards; records ratings,
-/// undos and session ends.
+/// A [ReviewRepository] with fixed due cards and new cards that, like the
+/// real store, stop being new when rated and are new again after an undo
+/// ([observeNew] emits each change); records ratings, undos and session
+/// ends.
 class FakeReviewRepository implements ReviewRepository {
   FakeReviewRepository({
     this.due = const [],
@@ -184,6 +186,11 @@ class FakeReviewRepository implements ReviewRepository {
 
   final rated = <({String cardId, Rating rating, int durationMs})>[];
   final undone = <(String, int)>[];
+
+  /// The new cards now, and the card of each rating by its seq.
+  late final _new = List.of(newIds);
+  final _cardOfSeq = <int, String>{};
+  final _newChanges = StreamController<List<String>>.broadcast();
   final sessionsEnded = <String>[];
   int _seq = 0;
 
@@ -204,6 +211,8 @@ class FakeReviewRepository implements ReviewRepository {
     }
     rated.add((cardId: cardId, rating: rating, durationMs: durationMs));
     final seq = ++_seq;
+    _cardOfSeq[seq] = cardId;
+    if (_new.remove(cardId)) _newChanges.add(List.of(_new));
     return ReviewEvent(
       deviceId: 'dev',
       seq: seq,
@@ -222,6 +231,13 @@ class FakeReviewRepository implements ReviewRepository {
     required int seq,
   }) async {
     undone.add((deviceId, seq));
+    final cardId = _cardOfSeq.remove(seq);
+    if (cardId != null &&
+        newIds.contains(cardId) &&
+        !_cardOfSeq.containsValue(cardId)) {
+      _new.insert(0, cardId);
+      _newChanges.add(List.of(_new));
+    }
     return UndoEvent(
       deviceId: 'dev',
       seq: ++_seq,
@@ -243,8 +259,10 @@ class FakeReviewRepository implements ReviewRepository {
       ]);
 
   @override
-  Stream<List<String>> observeNew(String accountId, String deckId) =>
-      Stream.value(newIds);
+  Stream<List<String>> observeNew(String accountId, String deckId) async* {
+    yield List.of(_new);
+    yield* _newChanges.stream;
+  }
 
   @override
   Stream<Map<String, DeckCounts>> observeDeckCounts(
