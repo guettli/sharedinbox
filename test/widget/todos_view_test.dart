@@ -169,6 +169,34 @@ void main() {
     );
   });
 
+  testWidgets('quick add under Today makes it due today, so it stays listed',
+      (tester) async {
+    final repo = await _pump(tester);
+    await tester.tap(find.byKey(const Key('todosFilter_today')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('todosQuickAdd')), 'Pay rent');
+    await tester.tap(find.byKey(const Key('todosQuickAddSend')));
+    await tester.pumpAndSettle();
+    expect(repo.entries.single.task!.due, '2026-11-23');
+    expect(find.text('Pay rent'), findsOneWidget);
+    expect(find.text('Nothing due today.'), findsNothing);
+  });
+
+  testWidgets('quick add under Done switches to Open to show the new todo',
+      (tester) async {
+    final repo = await _pump(tester, entries: _todos());
+    await tester.tap(find.byKey(const Key('todosFilter_done')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('todosQuickAdd')), 'Water');
+    await tester.tap(find.byKey(const Key('todosQuickAddSend')));
+    await tester.pumpAndSettle();
+    final added = repo.entries.singleWhere((e) => e.body == 'Water');
+    expect(added.task!.done, isFalse);
+    expect(added.task!.due, isNull);
+    expect(find.text('Water'), findsOneWidget);
+    expect(find.text('Buy milk'), findsNothing); // the Done list is gone
+  });
+
   testWidgets('quick add goes to the default account for new items',
       (tester) async {
     final repo = await _pump(

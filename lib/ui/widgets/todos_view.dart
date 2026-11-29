@@ -13,7 +13,9 @@ import 'package:sharedinbox/ui/widgets/quick_add_field.dart';
 
 /// The todos (entries with a `task`) of every unlocked account (#1357):
 /// filters open / today / done, quick-add and a tick per row. New todos go
-/// to the default account for new items, else [accountId] (the open one).
+/// to the default account for new items, else [accountId] (the open one);
+/// under "Today" they are due today, under "Done" the list switches to
+/// "Open" so the new todo stays in sight.
 class TodosView extends ConsumerStatefulWidget {
   const TodosView({super.key, required this.accountId});
 
@@ -137,12 +139,21 @@ class _TodosViewState extends ConsumerState<TodosView> {
       currentAccountId: widget.accountId,
     );
     if (accountId == null) return _locked(body);
+    // Added under "Today" it is due today, else it would vanish from the
+    // list it was typed into. Under "Done" it is a new open todo: show it.
+    final filter = _filter;
+    final task = filter == TodoFilter.today
+        ? EntryTask(due: isoDate(ref.read(todayProvider)()))
+        : const EntryTask();
     try {
       await ref
           .read(entryRepositoryProvider)
-          .create(accountId, body: body, task: const EntryTask());
+          .create(accountId, body: body, task: task);
     } on NoWriteKeyException {
-      _locked(body);
+      return _locked(body);
+    }
+    if (mounted && filter == TodoFilter.done) {
+      setState(() => _filter = TodoFilter.open);
     }
   }
 
