@@ -3,8 +3,10 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:sharedinbox/core/models/account.dart';
 import 'package:sharedinbox/core/models/mailbox.dart';
+import 'package:sharedinbox/di.dart';
 import 'package:sharedinbox/ui/widgets/app_drawer.dart';
 
+import 'entries_fakes.dart';
 import 'helpers.dart';
 
 void main() {
@@ -164,6 +166,46 @@ void main() {
 
       // EmailListScreen renders "No emails" for an empty fake email repo.
       expect(find.text('No emails'), findsOneWidget);
+    });
+
+    testWidgets('each account has Notes, which opens its entries',
+        (tester) async {
+      await tester.pumpWidget(
+        buildApp(
+          initialLocation: '/accounts/acc-1/mailboxes',
+          overrides: [
+            ...baseOverrides(accounts: [accountA], mailboxes: [inbox]),
+            // The entries screen's providers, else they fail and retry.
+            entryRepositoryProvider.overrideWithValue(FakeEntryRepository([])),
+            mailObjectStoreProvider.overrideWithValue(FakeConflictStore({})),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      await openDrawer(tester);
+
+      final notes = find.byKey(const Key('drawerNotes-acc-1'));
+      await tester.scrollUntilVisible(
+        notes,
+        100,
+        scrollable: find
+            .descendant(
+              of: find.byType(AppDrawer),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tester.tap(notes);
+      await tester.pumpAndSettle();
+
+      // Not set up: the entries screen leads to personal data.
+      expect(find.text('Entries'), findsOneWidget);
+      expect(find.byKey(const Key('entriesOpenPersonalData')), findsOneWidget);
+      // Pushed, so back returns to where the drawer was opened.
+      expect(
+        Navigator.of(tester.element(find.text('Entries'))).canPop(),
+        isTrue,
+      );
     });
 
     testWidgets('tapping the account row opens the account home screen', (

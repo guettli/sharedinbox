@@ -366,6 +366,21 @@ class _FolderList extends ConsumerWidget {
         return Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            // Notes, todos, journal and cards (#1352), first so many folders
+            // cannot push it out of sight. The entries screen
+            // itself leads to setup or unlock when they cannot be read.
+            Padding(
+              padding: const EdgeInsets.only(left: AppSpacing.lg),
+              child: ListTile(
+                key: Key('drawerNotes-$accountId'),
+                leading: const Icon(Icons.notes),
+                title: const Text('Notes'),
+                onTap: () {
+                  Navigator.pop(context);
+                  unawaited(context.push('/accounts/$accountId/entries'));
+                },
+              ),
+            ),
             for (final mb in mailboxes)
               Padding(
                 padding: const EdgeInsets.only(left: AppSpacing.lg),
