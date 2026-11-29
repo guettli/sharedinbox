@@ -882,10 +882,11 @@ class _ComposeScreenState extends ConsumerState<ComposeScreen> {
         );
       case SendNowOutcome.transientFailed:
         messenger.show(
-          'Queued — will retry: ${result.message}',
+          _queuedText(result.message),
           level: AppLogLevel.warn,
           event: 'compose.send_queued',
           accountId: accountId,
+          data: {'error': result.message},
           duration: const Duration(seconds: 5),
         );
       case SendNowOutcome.permanentlyFailed:
@@ -906,6 +907,14 @@ class _ComposeScreenState extends ConsumerState<ComposeScreen> {
     }
   }
 
+  /// The snackbar text for a send that failed but stays queued: a routine
+  /// network failure in plain words, anything else with its error.
+  static String _queuedText(String? error) {
+    final reason = queuedSendReason(error);
+    if (reason != null) return 'Not sent yet, kept in the outbox. $reason';
+    return 'Queued — will retry: $error';
+  }
+
   /// A send that threw once the message was queued: it stays in the outbox
   /// and is retried, so this is reported as queued, not as lost.
   static void _showQueuedAfterError(
@@ -915,7 +924,7 @@ class _ComposeScreenState extends ConsumerState<ComposeScreen> {
     StackTrace stack,
   ) {
     messenger.show(
-      'Queued — will retry: ${userErrorMessage(e)}',
+      _queuedText(userErrorMessage(e)),
       level: AppLogLevel.warn,
       event: 'compose.send_queued',
       accountId: accountId,

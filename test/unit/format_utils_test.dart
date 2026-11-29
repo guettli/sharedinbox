@@ -128,6 +128,49 @@ void main() {
     });
   });
 
+  group('queuedSendReason', () {
+    test('a refused connection is the server being unreachable', () {
+      expect(
+        queuedSendReason(
+          'SocketException: Could not connect to localhost:1025 '
+          '(OS Error: Connection refused, errno = 111)',
+        ),
+        startsWith('Could not reach the mail server.'),
+      );
+      expect(
+        queuedSendReason("SocketException: Failed host lookup: 'smtp.x'"),
+        startsWith('Could not reach the mail server.'),
+      );
+    });
+
+    test('a timeout says the server did not answer in time', () {
+      expect(
+        queuedSendReason('SMTP connect/auth timed out after 50s'),
+        startsWith('The mail server did not answer in time.'),
+      );
+      expect(
+        queuedSendReason('TimeoutException after 0:00:50.000000'),
+        startsWith('The mail server did not answer in time.'),
+      );
+    });
+
+    test('anything else, or nothing, has no plain reason', () {
+      expect(queuedSendReason('550 mailbox unavailable'), isNull);
+      expect(
+        queuedSendReason(
+          'HandshakeException: Handshake error in client '
+          '(OS Error: CERTIFICATE_VERIFY_FAILED)',
+        ),
+        isNull,
+      );
+      expect(
+        queuedSendReason('451 4.4.1 Connection refused by remote host'),
+        isNull,
+      );
+      expect(queuedSendReason(null), isNull);
+    });
+  });
+
   group('userErrorMessage', () {
     test('drops the Exception: and ArgumentError wrappers', () {
       expect(userErrorMessage(Exception('boom')), 'boom');

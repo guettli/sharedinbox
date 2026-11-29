@@ -25,6 +25,34 @@ String userErrorMessage(Object e) {
   return text.startsWith(prefix) ? text.substring(prefix.length) : text;
 }
 
+/// A plain-language reason for a queued message's send error, or null when
+/// [error] is not a routine network failure. The outbox keeps only the
+/// error's text (`lastError`), so this matches on text: a refused or failed
+/// connection ("SocketException: … errno = 111") read like a bug, though it
+/// only means the device or the server is offline and the message waits.
+String? queuedSendReason(String? error) {
+  if (error == null) return null;
+  const timeouts = ['TimeoutException', 'timed out'];
+  if (timeouts.any(error.contains) || error.trim() == 'timeout') {
+    return 'The mail server did not answer in time. '
+        'Will retry automatically.';
+  }
+  // Not HandshakeException: a certificate that does not verify fails there
+  // too, and that is no outage that goes away on its own.
+  const unreachable = [
+    'SocketException',
+    'HttpException',
+    'OS Error: Connection refused',
+    'Failed host lookup',
+    'Network is unreachable',
+  ];
+  if (unreachable.any(error.contains)) {
+    return 'Could not reach the mail server. '
+        'Will send automatically once it is reachable.';
+  }
+  return null;
+}
+
 /// Whether an attachment [contentType] names an image format that Flutter's
 /// built-in decoder can render inline (PNG, JPEG, GIF, WebP, BMP).
 ///

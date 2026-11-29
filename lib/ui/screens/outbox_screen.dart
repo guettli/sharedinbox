@@ -147,6 +147,13 @@ final _dateFmt = DateFormat('MMM d, HH:mm');
 
 const _subjectPreviewLength = 60;
 
+/// The error part of a queued row's status line: a routine network failure
+/// of a still pending row in plain words (the full text is behind "tap for
+/// details"), anything else as recorded.
+String? _errorSummary(OutboxMessage message) =>
+    (message.isFailed ? null : queuedSendReason(message.lastError)) ??
+    message.lastError;
+
 /// One-line explanation of why a queued message is still waiting, for rows that
 /// have not recorded an error yet. Without this a fresh or backing-off row
 /// showed only its subject/recipient and looked stuck for no reason (#501).
@@ -360,14 +367,21 @@ class _OutboxQueueTileState extends State<OutboxQueueTile> {
           ? ('Message sent', AppLogLevel.info)
           : ('Message sent. $warning', AppLogLevel.warn);
     case SendNowOutcome.transientFailed:
-      return ('Send failed, will retry: ${result.message}', AppLogLevel.warn);
+      final reason = queuedSendReason(result.message);
+      return (
+        reason == null
+            ? 'Send failed, will retry: ${result.message}'
+            : 'Not sent yet. $reason',
+        AppLogLevel.warn,
+      );
     case SendNowOutcome.permanentlyFailed:
       return ('Send failed: ${result.message}', AppLogLevel.error);
     case SendNowOutcome.queued:
       return (
         result.message == null
             ? 'Still queued — will send on the next sync'
-            : 'Still queued: ${result.message}',
+            : 'Still queued: '
+                '${queuedSendReason(result.message) ?? result.message}',
         AppLogLevel.warn,
       );
   }
@@ -408,10 +422,13 @@ class OutboxStatusLine extends StatelessWidget {
         onTap: onErrorTap,
         child: Text(
           '${message.isFailed ? 'Failed' : 'Pending'}'
-          ' (attempts: ${message.attempts}): ${message.lastError} '
+          ' (attempts: ${message.attempts}): '
+          '${_errorSummary(message)} '
           '(tap for details)',
           style: TextStyle(color: theme.colorScheme.error),
-          maxLines: 2,
+          // The plain reason is a sentence; keep "(tap for details)" visible
+          // on a phone.
+          maxLines: 3,
           overflow: TextOverflow.ellipsis,
         ),
       ),
