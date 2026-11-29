@@ -1186,6 +1186,7 @@ List<Override> baseOverrides({
   SyncHealthRow? syncHealth,
   List<PendingChange>? pendingChanges,
   Set<String> verifying = const <String>{},
+  EmailRepository? emailRepository,
 }) =>
     [
       accountRepositoryProvider.overrideWithValue(
@@ -1195,7 +1196,7 @@ List<Override> baseOverrides({
       mailboxRepositoryProvider
           .overrideWithValue(FakeMailboxRepository(mailboxes)),
       emailRepositoryProvider.overrideWithValue(
-        FakeEmailRepository(pendingChanges: pendingChanges),
+        emailRepository ?? FakeEmailRepository(pendingChanges: pendingChanges),
       ),
       outboxRepositoryProvider.overrideWithValue(FakeOutboxRepository()),
       draftRepositoryProvider.overrideWithValue(FakeDraftRepository()),

@@ -11,6 +11,7 @@ import 'package:sharedinbox/core/encrypted_objects/keys.dart';
 import 'package:sharedinbox/core/encrypted_objects/merge.dart';
 import 'package:sharedinbox/core/models/entry.dart';
 import 'package:sharedinbox/core/models/mail_object.dart';
+import 'package:sharedinbox/core/repositories/email_repository.dart';
 import 'package:sharedinbox/core/repositories/entry_repository.dart';
 import 'package:sharedinbox/core/repositories/mail_object_store.dart';
 import 'package:sharedinbox/core/services/encrypted_key_service.dart';
@@ -399,6 +400,7 @@ Future<void> pumpEntriesApp(
   required MailObjectStore store,
   DateTime Function()? today,
   List<Override> overrides = const [],
+  EmailRepository? emailRepository,
 }) async {
   await tester.pumpWidget(
     buildApp(
@@ -406,7 +408,10 @@ Future<void> pumpEntriesApp(
       initialLocation: '/accounts/acc-1/entries',
       userPreferences: FakeUserPreferencesRepository(),
       overrides: [
-        ...baseOverrides(accounts: [kTestAccount]),
+        ...baseOverrides(
+          accounts: [kTestAccount],
+          emailRepository: emailRepository,
+        ),
         entryRepositoryProvider.overrideWithValue(repo),
         mailObjectStoreProvider.overrideWithValue(store),
         if (today != null) todayProvider.overrideWithValue(today),

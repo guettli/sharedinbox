@@ -11,6 +11,7 @@ import 'package:sharedinbox/core/encrypted_objects/envelope.dart'
     show ObjectTooLargeException;
 import 'package:sharedinbox/core/encrypted_objects/keys.dart'
     show personalCollectionId;
+import 'package:sharedinbox/core/models/email.dart';
 import 'package:sharedinbox/core/models/entry.dart';
 import 'package:sharedinbox/core/repositories/app_log_repository.dart';
 import 'package:sharedinbox/core/repositories/mail_object_store.dart'
@@ -243,7 +244,20 @@ class _EntryEditScreenState extends ConsumerState<EntryEditScreen> {
           ),
         Align(
           alignment: AlignmentDirectional.centerStart,
-          child: _dateChip(),
+          child: Wrap(
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.xs,
+            children: [
+              _dateChip(),
+              // Deduplicated: one chip (and key) per mail.
+              for (final messageId in entry.links.toSet())
+                _LinkedMailChip(
+                  key: Key('entryLinkedMail-$messageId'),
+                  accountId: widget.accountId,
+                  messageId: messageId,
+                ),
+            ],
+          ),
         ),
         TextField(
           key: const Key('entryEditTitle'),
@@ -603,4 +617,57 @@ class _EntryEditScreenState extends ConsumerState<EntryEditScreen> {
       context.showAppSnackBar('Could not delete: ${userErrorMessage(e)}');
     }
   }
+}
+
+/// The mail a note was written on (its Message-ID in the entry's links):
+/// its subject, and a tap opens it. A mail not on this device (deleted, or
+/// not synced) says so.
+class _LinkedMailChip extends ConsumerStatefulWidget {
+  const _LinkedMailChip({
+    super.key,
+    required this.accountId,
+    required this.messageId,
+  });
+
+  final String accountId;
+  final String messageId;
+
+  @override
+  ConsumerState<_LinkedMailChip> createState() => _LinkedMailChipState();
+}
+
+class _LinkedMailChipState extends ConsumerState<_LinkedMailChip> {
+  late final Future<Email?> _mail = ref
+      .read(emailRepositoryProvider)
+      .findEmailByMessageId(widget.accountId, widget.messageId);
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Email?>(
+        future: _mail,
+        builder: (context, snap) {
+          final mail = snap.data;
+          final done = snap.connectionState == ConnectionState.done;
+          final subject = mail?.subject?.trim() ?? '';
+          return ActionChip(
+            avatar: const Icon(Icons.mail_outline),
+            tooltip: mail == null ? null : 'Open the mail',
+            label: Text(
+              mail != null
+                  ? (subject.isEmpty ? '(no subject)' : subject)
+                  : done
+                      ? 'Mail not on this device'
+                      : 'Mail…',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            onPressed: mail == null
+                ? null
+                : () => context.push(
+                      '/accounts/${widget.accountId}'
+                      '/mailboxes/${Uri.encodeComponent(mail.mailboxPath)}'
+                      '/emails/${Uri.encodeComponent(mail.id)}',
+                    ),
+          );
+        },
+      );
 }
