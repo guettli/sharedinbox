@@ -196,11 +196,7 @@ class OutboxRepositoryImpl implements OutboxRepository {
           ..where(
             (t) => t.accountId.equals(accountId) & t.status.equals('pending'),
           )
-          // createdAt may have whole-second precision: id breaks the tie.
-          ..orderBy([
-            (t) => OrderingTerm.asc(t.createdAt),
-            (t) => OrderingTerm.asc(t.id),
-          ]))
+          ..orderBy(_queueOrder))
         .get();
     // Rows whose next attempt time is null or has passed go first, oldest
     // first. Once one of them got through, the link works: rows still
@@ -327,26 +323,19 @@ class OutboxRepositoryImpl implements OutboxRepository {
   }
 
   @override
-  Stream<List<OutboxMessage>> observeOutbox(String accountId) {
-    return (_db.select(_db.outbox)
-          ..where((t) => t.accountId.equals(accountId))
-          ..orderBy([
-            (t) => OrderingTerm.asc(t.createdAt),
-            (t) => OrderingTerm.asc(t.id),
-          ]))
-        .watch()
-        .map((rows) => rows.map(_rowToMessage).toList());
-  }
+  Stream<List<OutboxMessage>> observeOutbox(String accountId) =>
+      _watchQueued((t) => t.accountId.equals(accountId));
 
   @override
-  Stream<List<OutboxMessage>> observeAllOutbox() {
-    return (_db.select(_db.outbox)
-          ..orderBy([
-            (t) => OrderingTerm.asc(t.createdAt),
-            (t) => OrderingTerm.asc(t.id),
-          ]))
-        .watch()
-        .map((rows) => rows.map(_rowToMessage).toList());
+  Stream<List<OutboxMessage>> observeAllOutbox() => _watchQueued(null);
+
+  /// The outbox rows matching [where] (all when null) in queue order.
+  Stream<List<OutboxMessage>> _watchQueued(
+    Expression<bool> Function($OutboxTable t)? where,
+  ) {
+    final query = _db.select(_db.outbox)..orderBy(_queueOrder);
+    if (where != null) query.where(where);
+    return query.watch().map((rows) => rows.map(_rowToMessage).toList());
   }
 
   @override
@@ -468,3 +457,10 @@ imap.MessageBuilder _buildMime(model.EmailDraft draft, String appVersion) {
   addReplyHeaders(builder, draft);
   return builder;
 }
+
+/// Oldest first. createdAt may have whole-second precision: id breaks the
+/// tie.
+final _queueOrder = <OrderClauseGenerator<$OutboxTable>>[
+  (t) => OrderingTerm.asc(t.createdAt),
+  (t) => OrderingTerm.asc(t.id),
+];
