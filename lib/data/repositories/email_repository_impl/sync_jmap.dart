@@ -71,7 +71,7 @@ const _emailProperties = [
   'htmlBody',
   'bodyValues',
   'attachments',
-  'header:List-Unsubscribe:asText',
+  jmapListUnsubscribeProperty,
 ];
 
 const _emailGetBodyOptions = {
@@ -1200,8 +1200,7 @@ extension _SyncJmap on EmailRepositoryImpl {
       final jmapReferences = _joinJmapStringList(
         m['references'] as List<dynamic>?,
       );
-      final jmapListUnsubscribe =
-          (m['header:List-Unsubscribe:asText'] as String?)?.trim();
+      final listUnsubscribe = jmapListUnsubscribe(m);
       // Re-decode Subject from the raw header when the server exposes it, so
       // we get the same defensive handling as the IMAP path (#418). Falls
       // back to the server-decoded `subject` property when the raw header is
@@ -1231,7 +1230,7 @@ extension _SyncJmap on EmailRepositoryImpl {
         messageId: jmapMessageId,
         inReplyTo: jmapInReplyTo,
         references: jmapReferences,
-        listUnsubscribeHeader: jmapListUnsubscribe,
+        listUnsubscribeHeader: listUnsubscribe,
         srvJmapId: jmapId,
       );
       // The read/star/snooze state and the folder only through the

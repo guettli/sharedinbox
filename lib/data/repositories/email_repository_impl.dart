@@ -55,6 +55,7 @@ import 'package:sharedinbox/data/imap/preview_snippet.dart';
 import 'package:sharedinbox/data/imap/rcpt_checking_smtp_client.dart';
 import 'package:sharedinbox/data/imap/reply_headers.dart';
 import 'package:sharedinbox/data/jmap/jmap_client.dart';
+import 'package:sharedinbox/data/jmap/jmap_headers.dart';
 import 'package:sharedinbox/data/repositories/email_ids.dart';
 import 'package:sharedinbox/data/repositories/email_state_writer.dart';
 import 'package:sharedinbox/data/repositories/mailbox_repository_impl.dart'
