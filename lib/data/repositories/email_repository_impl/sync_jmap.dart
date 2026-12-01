@@ -52,7 +52,7 @@ const _emailProperties = [
   // Raw Subject header so we can re-decode client-side when the server's
   // RFC 2047 decoding leaves stray spaces around encoded-word boundaries
   // (see #418, and [decodeMailHeader]).
-  'header:Subject:asRaw',
+  jmapRawSubjectProperty,
   'sentAt',
   'receivedAt',
   'from',
@@ -1201,15 +1201,7 @@ extension _SyncJmap on EmailRepositoryImpl {
         m['references'] as List<dynamic>?,
       );
       final listUnsubscribe = jmapListUnsubscribe(m);
-      // Re-decode Subject from the raw header when the server exposes it, so
-      // we get the same defensive handling as the IMAP path (#418). Falls
-      // back to the server-decoded `subject` property when the raw header is
-      // absent (e.g. mail with no Subject at all, or servers that reject
-      // `header:*:asRaw`).
-      final rawSubjectHeader = m['header:Subject:asRaw'] as String?;
-      final subject = rawSubjectHeader != null
-          ? (decodeMailHeader(rawSubjectHeader) ?? m['subject'] as String?)
-          : m['subject'] as String?;
+      final subject = jmapSubject(m);
 
       final headers = ServerRowHeaders(
         uid: 0, // not used for JMAP accounts

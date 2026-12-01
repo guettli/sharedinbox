@@ -25,10 +25,15 @@ Account _account(int port) => Account(
 /// A server that greets, accepts LOGIN and answers each STATUS with
 /// [answer] (untagged lines, `\r\n`-terminated, then the tagged reply with
 /// [tagged]).
-Future<ServerSocket> _server(String answer, {String tagged = 'OK done'}) async {
+Future<ServerSocket> _server(
+  String answer, {
+  String tagged = 'OK done',
+  String capability = 'OBJECTID',
+  List<String>? statusCommands,
+}) async {
   final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
   server.listen((socket) {
-    socket.write('* OK [CAPABILITY IMAP4rev1 OBJECTID] ready\r\n');
+    socket.write('* OK [CAPABILITY IMAP4rev1 $capability] ready\r\n');
     socket
         .cast<List<int>>()
         .transform(utf8.decoder)
@@ -38,6 +43,7 @@ Future<ServerSocket> _server(String answer, {String tagged = 'OK done'}) async {
       if (line.contains('LOGIN')) {
         socket.write('$tag OK LOGIN completed\r\n');
       } else if (line.contains('STATUS')) {
+        statusCommands?.add(line);
         socket.write('$answer$tag $tagged\r\n');
       } else {
         socket.write('$tag OK\r\n');
@@ -50,8 +56,15 @@ Future<ServerSocket> _server(String answer, {String tagged = 'OK done'}) async {
 Future<ImapFolderStatus> _ask(
   String answer, {
   String tagged = 'OK done',
+  String capability = 'OBJECTID',
+  List<String>? statusCommands,
 }) async {
-  final server = await _server(answer, tagged: tagged);
+  final server = await _server(
+    answer,
+    tagged: tagged,
+    capability: capability,
+    statusCommands: statusCommands,
+  );
   addTearDown(server.close);
   final client = await connectImap(_account(server.port), 'user', 'secret');
   addTearDown(() => client.disconnect());
@@ -69,6 +82,16 @@ Future<ImapFolderStatus> _ask(
 
 void main() {
   group('parseStatusLine', () {
+    test('reads the MAILBOXID inside an OBJECTID+ compound', () {
+      expect(
+        parseStatusLine(
+          'STATUS "Foo" (UIDVALIDITY 40765938 '
+          'OBJECTID (ACCOUNTID b MAILBOXID h))',
+        )?.status.mailboxId,
+        'h',
+      );
+    });
+
     test('reads the counts, the MAILBOXID and the folder name', () {
       expect(
         parseStatusLine(
@@ -119,6 +142,32 @@ void main() {
   });
 
   group('statusWithMailboxIdFromServer', () {
+    test('an OBJECTID+ server (Stalwart 1.x) is asked the OBJECTID compound',
+        () async {
+      final sent = <String>[];
+      expect(
+        await _ask(
+          '* ENABLED OBJECTID+\r\n'
+          '* STATUS "Work" (MESSAGES 4 UNSEEN 2 '
+          'OBJECTID (ACCOUNTID b MAILBOXID h))\r\n',
+          capability: 'OBJECTID+',
+          statusCommands: sent,
+        ),
+        (messages: 4, unseen: 2, uidValidity: null, mailboxId: 'h'),
+      );
+      expect(sent.single, endsWith('(MESSAGES UNSEEN OBJECTID)'));
+    });
+
+    test('a server with OBJECTID and OBJECTID+ is asked MAILBOXID', () async {
+      final sent = <String>[];
+      await _ask(
+        '* STATUS "Work" (MESSAGES 1 UNSEEN 0 MAILBOXID (F1))\r\n',
+        capability: 'OBJECTID OBJECTID+',
+        statusCommands: sent,
+      );
+      expect(sent.single, endsWith('(MESSAGES UNSEEN MAILBOXID)'));
+    });
+
     test('sends STATUS with MAILBOXID and reads the answer', () async {
       expect(
         await _ask('* STATUS "Work" (MESSAGES 2 UNSEEN 1 MAILBOXID (F9))\r\n'),

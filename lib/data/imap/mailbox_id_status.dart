@@ -21,10 +21,18 @@ typedef StatusWithMailboxIdFn = Future<ImapFolderStatus> Function(
   List<StatusFlags> flags,
 );
 
-/// Whether the server of [serverInfo] gives folder ids (RFC 8474
-/// `OBJECTID`: `STATUS … (MAILBOXID)`).
+/// Whether the server of [serverInfo] gives folder ids: RFC 8474 `OBJECTID`
+/// (`STATUS … (MAILBOXID)`) or its successor `OBJECTID+`
+/// (`STATUS … (OBJECTID)`, answered `OBJECTID (ACCOUNTID a MAILBOXID F1)`).
+/// Stalwart 1.x advertises only `OBJECTID+`.
 bool supportsMailboxIds(ImapServerInfo serverInfo) =>
-    serverInfo.supports('OBJECTID');
+    serverInfo.supports('OBJECTID') || serverInfo.supports('OBJECTID+');
+
+/// The STATUS item that asks for the folder id: RFC 8474 `MAILBOXID` where the
+/// server still advertises it (it keeps working beside `OBJECTID+`), else the
+/// `OBJECTID+` compound.
+String _mailboxIdStatusItem(ImapServerInfo serverInfo) =>
+    serverInfo.supports('OBJECTID') ? 'MAILBOXID' : 'OBJECTID';
 
 /// Default [StatusWithMailboxIdFn]. `enough_mail` neither asks for nor
 /// parses `MAILBOXID` (its STATUS parser throws on the parenthesised
@@ -38,7 +46,10 @@ Future<ImapFolderStatus> statusWithMailboxIdFromServer(
   Mailbox box,
   List<StatusFlags> flags,
 ) {
-  final items = [for (final flag in flags) _statusItem(flag), 'MAILBOXID'];
+  final items = [
+    for (final flag in flags) _statusItem(flag),
+    _mailboxIdStatusItem(client.serverInfo),
+  ];
   return client.sendCommand<ImapFolderStatus>(
     Command(
       'STATUS "${box.encodedPath}" (${items.join(' ')})',
@@ -63,8 +74,10 @@ final RegExp _numberItem = RegExp(
   r'\b(MESSAGES|UNSEEN|UIDVALIDITY)\s+(\d+)',
   caseSensitive: false,
 );
+// RFC 8474 `MAILBOXID (F1)`, or bare `MAILBOXID F1` inside the `OBJECTID+`
+// compound `OBJECTID (ACCOUNTID a MAILBOXID F1)`.
 final RegExp _mailboxIdItem = RegExp(
-  r'\bMAILBOXID\s+\(([^()\s]+)\)',
+  r'\bMAILBOXID\s+(?:\(([^()\s]+)\)|([^()\s]+))',
   caseSensitive: false,
 );
 final RegExp _statusWord = RegExp(r'^STATUS\s', caseSensitive: false);
@@ -105,9 +118,15 @@ StatusLine? parseStatusLine(String text) {
       messages: numbers['MESSAGES'] ?? 0,
       unseen: numbers['UNSEEN'] ?? 0,
       uidValidity: numbers['UIDVALIDITY'],
-      mailboxId: _mailboxIdItem.firstMatch(items)?.group(1),
+      mailboxId: _mailboxId(items),
     ),
   );
+}
+
+String? _mailboxId(String items) {
+  final m = _mailboxIdItem.firstMatch(items);
+  if (m == null) return null;
+  return m.group(1) ?? m.group(2);
 }
 
 /// The folder name of a `STATUS` answer: an atom or a quoted string;

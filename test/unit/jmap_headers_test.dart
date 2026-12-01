@@ -28,4 +28,24 @@ void main() {
       expect(jmapListUnsubscribe({jmapListUnsubscribeProperty: ' '}), isNull);
     });
   });
+
+  group('jmapSubject', () {
+    test('drops the space a Raw value keeps after the colon (Stalwart 1.x)',
+        () {
+      expect(jmapSubject({jmapRawSubjectProperty: ' Hello'}), 'Hello');
+      expect(jmapSubject({jmapRawSubjectProperty: '\r\n Folded'}), 'Folded');
+    });
+
+    test('still decodes encoded words', () {
+      expect(
+        jmapSubject({jmapRawSubjectProperty: ' =?utf-8?Q?=C3=BCber?= x'}),
+        'über x',
+      );
+    });
+
+    test('falls back to the decoded subject without a raw header', () {
+      expect(jmapSubject({'subject': 'Plain'}), 'Plain');
+      expect(jmapSubject({}), isNull);
+    });
+  });
 }
