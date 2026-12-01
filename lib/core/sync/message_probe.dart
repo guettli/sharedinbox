@@ -13,6 +13,7 @@ import 'package:sharedinbox/core/utils/mime_filename.dart';
 import 'package:sharedinbox/data/imap/imap_client_factory.dart';
 import 'package:sharedinbox/data/imap/mailbox_path_codec.dart';
 import 'package:sharedinbox/data/jmap/jmap_client.dart';
+import 'package:sharedinbox/data/jmap/jmap_headers.dart';
 
 /// Snapshot of a single message fetched from the remote server. Used by the
 /// per-message debug screen to compare against the locally-cached copy.
@@ -296,7 +297,7 @@ class MessageProbeImpl implements MessageProbe {
             'textBody',
             'htmlBody',
             'bodyValues',
-            'header:List-Unsubscribe:asText',
+            jmapListUnsubscribeProperty,
           ],
           'fetchHTMLBodyValues': true,
           'fetchTextBodyValues': true,
@@ -372,8 +373,7 @@ class MessageProbeImpl implements MessageProbe {
         bcc: _fromJmapAddresses(data['bcc'] as List<dynamic>?),
         inReplyTo: _joinJmapStringList(data['inReplyTo'] as List<dynamic>?),
         references: _joinJmapStringList(data['references'] as List<dynamic>?),
-        listUnsubscribeHeader:
-            (data['header:List-Unsubscribe:asText'] as String?)?.trim(),
+        listUnsubscribeHeader: jmapListUnsubscribe(data),
         headers: headers,
         textBodyBytes: bytesFor('textBody'),
         htmlBodyBytes: bytesFor('htmlBody'),
