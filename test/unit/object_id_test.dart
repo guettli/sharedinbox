@@ -27,6 +27,17 @@ void main() {
       );
     });
 
+    test('OBJECTID+ alone (Stalwart 1.x) uses the OBJECTID compound', () {
+      expect(
+        resolveObjectIdKind(_serverInfo(['OBJECTID+', 'X-GM-EXT-1'])),
+        ObjectIdKind.objectId,
+      );
+      expect(
+        resolveObjectIdKind(_serverInfo(['OBJECTID', 'OBJECTID+'])),
+        ObjectIdKind.emailId,
+      );
+    });
+
     test('returns null when neither extension is advertised', () {
       expect(resolveObjectIdKind(_serverInfo(['CONDSTORE'])), isNull);
     });
@@ -35,11 +46,29 @@ void main() {
   group('ObjectIdKind.fetchItem', () {
     test('maps to the FETCH data item names', () {
       expect(ObjectIdKind.emailId.fetchItem, 'EMAILID');
+      expect(ObjectIdKind.objectId.fetchItem, 'OBJECTID');
       expect(ObjectIdKind.gmailMsgId.fetchItem, 'X-GM-MSGID');
     });
   });
 
   group('parseObjectIdLine', () {
+    test('parses the EMAILID of an OBJECTID compound', () {
+      final entry = parseObjectIdLine(
+        '* 1 FETCH (UID 7 FLAGS (\\Seen) '
+        'OBJECTID (EMAILID eaaaaab THREADID b))',
+        ObjectIdKind.objectId,
+      );
+      expect(entry?.key, 7);
+      expect(entry?.value, 'eaaaaab');
+      expect(
+        parseObjectIdLine(
+          '* 1 FETCH (UID 7 OBJECTID ())',
+          ObjectIdKind.objectId,
+        ),
+        isNull,
+      );
+    });
+
     test('parses an EMAILID FETCH line', () {
       final entry = parseObjectIdLine(
         '* 42 FETCH (UID 42 EMAILID (Mabc123))',

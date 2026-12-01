@@ -71,8 +71,9 @@ ts "stalwart start"
 "$(dirname "$0")/start" >"$LOGFILE" 2>&1 &
 STALWART_PID=$!
 
-# Wait until Stalwart is accepting connections (up to 10 s).
-for _i in $(seq 1 20); do
+# Wait until Stalwart is accepting connections (up to 60 s: the first start
+# builds the provisioned image, see stalwart-dev/Dockerfile).
+for _i in $(seq 1 120); do
     # shellcheck source=/dev/null
     [ -f "${STALWART_TMPDIR}/ports.env" ] && . "${STALWART_TMPDIR}/ports.env"
     grep -E "already in use" "$LOGFILE" >/dev/null 2>&1 && {

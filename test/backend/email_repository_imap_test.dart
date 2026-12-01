@@ -1402,9 +1402,14 @@ if header :contains "subject" "lunch" {
     await client.selectMailboxByPath('Trash');
     final fetch =
         await client.fetchMessages(MessageSequence.fromAll(), 'FLAGS');
-    final flags = fetch.messages.single.flags ?? [];
-    expect(flags, containsAll([r'\Flagged', 'Work']));
-    expect(flags, isNot(contains(r'\Seen')));
+    // Flag names are case-insensitive (RFC 9051 §2.3.2); Stalwart 1.x
+    // stores keywords lowercased.
+    final flags = [
+      for (final f in fetch.messages.single.flags ?? <String>[])
+        f.toLowerCase(),
+    ];
+    expect(flags, containsAll([r'\flagged', 'work']));
+    expect(flags, isNot(contains(r'\seen')));
   });
 }
 

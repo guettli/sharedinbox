@@ -1,6 +1,6 @@
 // A recipient the server refuses must never be dropped silently, against a
 // real Stalwart. Stalwart answers RCPT TO for an unknown local address with
-// `550 5.1.2 Mailbox does not exist.`
+// `550 5.1.1 Mailbox does not exist.` (5.1.2 before Stalwart 1.x)
 // Run via: stalwart-dev/test.sh
 //
 // IMAP/SMTP: one refused address aborts the whole send before DATA, so the
@@ -95,7 +95,7 @@ void main() {
       );
       expect(r.result.outcome, SendNowOutcome.permanentlyFailed);
       expect(r.result.message, startsWith('Rejected recipient nobody-'));
-      expect(r.result.message, contains('5.1.2'));
+      expect(r.result.message, contains('Mailbox does not exist'));
       // Local delivery takes well under this; the bug delivered it to alice.
       await Future<void>.delayed(const Duration(seconds: 5));
       expect(await _count(env, r.subject), 0);
@@ -112,7 +112,7 @@ void main() {
       );
       expect(r.result.outcome, SendNowOutcome.permanentlyFailed);
       expect(r.result.message, startsWith('Rejected recipient nobody-'));
-      expect(r.result.message, contains('5.1.2'));
+      expect(r.result.message, contains('Mailbox does not exist'));
       // The Email/set that doubles as the Sent copy is destroyed again.
       final sent = await (r.db.select(r.db.mailboxes)
             ..where((t) => t.role.equals('sent')))
@@ -137,7 +137,7 @@ void main() {
       );
       expect(r.result.outcome, SendNowOutcome.sent);
       expect(r.result.warning, startsWith('Not delivered to nobody-'));
-      expect(r.result.warning, contains('5.1.2'));
+      expect(r.result.warning, contains('Mailbox does not exist'));
       // The app-log entry is written unawaited.
       final logDeadline = DateTime.now().add(const Duration(seconds: 5));
       var logged = 0;

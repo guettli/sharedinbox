@@ -64,19 +64,26 @@ void main() {
               (await c.selectMailboxByPath(objectDataPath)).uidValidity,
         );
     final before = await uidValidity();
-    // Stalwart gives a renamed folder a new UIDVALIDITY.
+    // The folder is made again with the same mail: a new UIDVALIDITY.
+    // (Stalwart 0.14 also gave a renamed folder one; 1.x keeps it.)
     await withObjectClient(pool, (c) async {
-      final box = (await c.listMailboxes(recursive: true))
-          .firstWhere((m) => m.path == objectDataPath);
-      await c.renameMailbox(box, 'SharedInboxMoved');
-      await c.renameMailbox(
-        imap.Mailbox(
-          encodedName: 'SharedInboxMoved',
-          encodedPath: 'SharedInboxMoved',
-          flags: const [],
-          pathSeparator: '/',
-        ),
-        objectDataPath,
+      const parking = 'SharedInboxParking';
+      await c.createMailbox(parking);
+      await c.selectMailboxByPath(objectDataPath);
+      await c.copy(imap.MessageSequence.fromAll(), targetMailboxPath: parking);
+      await c.closeMailbox();
+      final boxes = await c.listMailboxes(recursive: true);
+      await c.deleteMailbox(boxes.firstWhere((m) => m.path == objectDataPath));
+      await c.createMailbox(objectDataPath);
+      await c.selectMailboxByPath(parking);
+      await c.copy(
+        imap.MessageSequence.fromAll(),
+        targetMailboxPath: objectDataPath,
+      );
+      await c.closeMailbox();
+      await c.deleteMailbox(
+        (await c.listMailboxes(recursive: true))
+            .firstWhere((m) => m.path == parking),
       );
     });
     expect(await uidValidity(), isNot(before));

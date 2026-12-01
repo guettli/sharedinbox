@@ -462,8 +462,9 @@ void main() {
   }
 
   // A folder another client renames lists as one gone and one new. Stalwart
-  // gives the renamed folder a new UIDVALIDITY but keeps its RFC 8474
-  // MAILBOXID (OBJECTID), so the listing recognises it by that id (#1315;
+  // keeps its folder id (RFC 8474 MAILBOXID; the OBJECTID+ compound on 1.x)
+  // across the rename (0.14 also changed its UIDVALIDITY, 1.x keeps that
+  // too), so the listing recognises it by that id (#1315;
   // before, by the Message-IDs it holds), and a move queued into it follows
   // instead of failing (phase 5b).
   test('a folder another client renames: a move queued into it follows',

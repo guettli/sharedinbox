@@ -522,39 +522,27 @@ func (m *Ci) Stalwart() *dagger.Service {
 	return m.stalwart("stalwart")
 }
 
-// stalwart builds the Stalwart service with server.hostname set to hostname.
-// Stalwart puts that name into the URLs of its JMAP session (apiUrl, …), so it
-// must be the name the client reaches the server by: "stalwart" for tests that
-// connect over the service binding, "localhost" for the explore service, where
-// the app goes through a localhost forward and refuses a non-localhost http
-// apiUrl. stalwart-dev/config.toml already says "localhost", so that variant
-// runs the config unchanged. Each hostname is its own service instance, so the
-// explore service does not share a Stalwart with concurrent test runs.
+// stalwart builds the Stalwart service from stalwart-dev/Dockerfile (stock
+// image plus a store provisioned at build time) with STALWART_PUBLIC_URL set
+// to http://<hostname>:8080. Stalwart builds the URLs of its JMAP session
+// (apiUrl, …) from it, so it must be the name the client reaches the server
+// by: "stalwart" for tests that connect over the service binding, "localhost"
+// for the explore service, where the app goes through a localhost forward and
+// refuses a non-localhost http apiUrl. Each hostname is its own service
+// instance, so the explore service does not share a Stalwart with concurrent
+// test runs.
 func (m *Ci) stalwart(hostname string) *dagger.Service {
-	stalwartSrc := m.Source.Filter(dagger.DirectoryFilterOpts{
-		Include: []string{"stalwart-dev/"},
-	})
-	config := stalwartSrc.Directory("stalwart-dev").File("config.toml")
+	src := m.Source.Filter(dagger.DirectoryFilterOpts{
+		Include: []string{"stalwart-dev/Dockerfile", "stalwart-dev/config.json", "stalwart-dev/provision.sh"},
+	}).Directory("stalwart-dev")
 
-	dataDir := dag.Container().
-		From("alpine:3.21").
-		WithExec([]string{"apk", "add", "--no-cache", "sqlite"}).
-		WithExec([]string{"/bin/sh", "-c", "mkdir -p /tmp/stalwart && chmod 777 /tmp/stalwart"}).
-		WithUser("nobody").
-		WithExec([]string{"sqlite3", "/tmp/stalwart/data.sqlite", "CREATE TABLE IF NOT EXISTS s (k BLOB PRIMARY KEY, v BLOB NOT NULL); INSERT OR REPLACE INTO s VALUES ('version.spam-filter', 'dev');"}).
-		Directory("/tmp/stalwart")
-
-	return dag.Container().
-		From("stalwartlabs/stalwart:v0.14.1").
-		WithFile("/etc/stalwart/config.toml.orig", config).
-		WithExec([]string{"/bin/sh", "-c", "sed -e 's/hostname = \"localhost\"/hostname = \"" + hostname + "\"/' /etc/stalwart/config.toml.orig > /etc/stalwart/config.toml"}).
-		WithDirectory("/tmp/stalwart", dataDir).
+	return src.DockerBuild().
+		WithEnvVariable("STALWART_PUBLIC_URL", "http://"+hostname+":8080").
 		WithExposedPort(8080). // JMAP
 		WithExposedPort(1430). // IMAP
 		WithExposedPort(1025). // SMTP
 		WithExposedPort(4190). // ManageSieve
-		WithEntrypoint([]string{"stalwart", "--config", "/etc/stalwart/config.toml"}).
-		AsService()
+		AsService(dagger.ContainerAsServiceOpts{UseEntrypoint: true})
 }
 
 // WithStalwart binds the Stalwart service and sets test environment variables.

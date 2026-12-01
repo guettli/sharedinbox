@@ -17,8 +17,13 @@ ask a throwaway Stalwart directly. Examples this answered:
 
 ## 1. Start a throwaway Stalwart
 
-`config.toml` here defines test accounts `alice@example.com` / `bob@example.com`,
-both with password `secret`.
+Stalwart 1.x has no TOML config: settings and accounts live in its database.
+`Dockerfile` here builds the stock image plus a store that `provision.sh` fills
+at build time: test accounts `alice@example.com` / `bob@example.com` (and
+`alice1..32@`, `bob1..32@`), all with password `secret`, plain-text IMAP/SMTP
+on 1430/1025, ManageSieve on 4190, JMAP on 8080, no rate limits or IP bans.
+`STALWART_PUBLIC_URL` sets the base of the JMAP session URLs (default
+`http://localhost:8080`); set it to the address you reach the server by.
 
 On a **codeN seat**, docker is root-only, so start it on `tc` as root and map a
 local port (nothing else needs the container — delete it when done):
@@ -27,17 +32,15 @@ Double quotes so `$HOME` expands **locally** to your seat's home (the repo
 lives at `$HOME/sharedinbox` on tc); everything else is literal:
 
 ```
-ssh root@tc "docker run -d --name sbprobe --entrypoint stalwart \
-  -p 127.0.0.1:18080:8080 \
-  -v $HOME/sharedinbox/stalwart-dev/config.toml:/etc/stalwart/config.toml:ro \
-  -v /tmp/sbprobe:/tmp/stalwart:rw \
-  docker.io/stalwartlabs/stalwart:v0.14.1 --config /etc/stalwart/config.toml"
+ssh root@tc "docker build -q -t sharedinbox-stalwart-dev $HOME/sharedinbox/stalwart-dev && \
+  docker run -d --name sbprobe -e STALWART_PUBLIC_URL=http://127.0.0.1:18080 \
+  -p 127.0.0.1:18080:8080 sharedinbox-stalwart-dev"
 # … probe (below) …
-ssh root@tc "docker rm -f sbprobe; rm -rf /tmp/sbprobe"
+ssh root@tc "docker rm -f sbprobe"
 ```
 
 (Using single quotes here would expand `$HOME` on the *remote* side as root —
-`/home/root/sharedinbox` — and the mount would fail.)
+`/home/root/sharedinbox` — and the build would fail.)
 
 Inside `nix develop` (with a container runtime and Flutter SDK), the existing
 `./start` script does the same with random ports — see its header.
@@ -85,12 +88,11 @@ Flutter SDK needed; this drives the already-installed app.
 too (ManageSieve only if you test filters):
 
 ```
-ssh root@tc "docker run -d --name sbdevice --entrypoint stalwart \
+ssh root@tc "docker build -q -t sharedinbox-stalwart-dev $HOME/sharedinbox/stalwart-dev && \
+  docker run -d --name sbdevice \
   -p 127.0.0.1:8080:8080 -p 127.0.0.1:1430:1430 \
   -p 127.0.0.1:1025:1025 -p 127.0.0.1:4190:4190 \
-  -v $HOME/sharedinbox/stalwart-dev/config.toml:/etc/stalwart/config.toml:ro \
-  -v /tmp/sbdevice:/tmp/stalwart:rw \
-  docker.io/stalwartlabs/stalwart:v0.14.1 --config /etc/stalwart/config.toml"
+  sharedinbox-stalwart-dev"
 ```
 
 **Bridge the ports onto the device** with `adb reverse`, so the app reaches the
@@ -101,7 +103,7 @@ for p in 1430 1025 4190 8080; do adb reverse "tcp:$p" "tcp:$p"; done
 ```
 
 **Seed some mail** from the seat — the host can reach the published port on
-`127.0.0.1` directly (plaintext submission; `config.toml` allows it):
+`127.0.0.1` directly (plaintext submission; `provision.sh` allows it):
 
 ```
 python3 - <<'PY'
@@ -169,6 +171,6 @@ Gotchas worth knowing up front:
 **Clean up** when done:
 
 ```
-ssh root@tc "docker rm -f sbdevice; rm -rf /tmp/sbdevice"
+ssh root@tc "docker rm -f sbdevice"
 adb reverse --remove-all
 ```
