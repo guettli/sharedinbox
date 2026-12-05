@@ -115,9 +115,10 @@ FsrsParams effectiveFsrsParams(Map<String, Object?> state, String? deckId) {
   return _withRetention(params, deck['desiredRetention']);
 }
 
-/// A stable string of everything [params] holds: a schedule computed with
-/// other params is stale.
+/// A stable string of everything [params] holds, and of [fsrsRevision]: a
+/// schedule computed with other params or older formulas is stale.
 String paramsKeyOf(FsrsParams params) => jsonEncode([
+      fsrsRevision,
       params.weights,
       params.desiredRetention,
       [for (final s in params.learningSteps) s.inMilliseconds],

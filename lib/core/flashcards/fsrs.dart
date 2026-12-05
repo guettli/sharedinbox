@@ -12,10 +12,18 @@
 // - State is immutable and there is no clock: every review gets its time.
 // - Fuzz draws from a [SeededRandom] seeded by the caller, so a replay gives
 //   the same due dates on every device.
+// - Two later upstream fixes are applied: a same-day Hard never lowers
+//   stability (py-fsrs #155), and mean reversion aims at the unclamped
+//   initial Easy difficulty (py-fsrs #133). [fsrsRevision] counts such
+//   changes, so cached schedules are computed again.
 
 import 'dart:math' as math;
 
 import 'package:sharedinbox/core/flashcards/seeded_random.dart';
+
+/// Bumped whenever the formulas change, so schedules cached with the old ones
+/// are replayed (it is part of `paramsKeyOf`).
+const fsrsRevision = 2;
 
 enum Rating {
   again(1),
@@ -527,9 +535,11 @@ class Fsrs {
   double _initialStability(Rating rating) =>
       _clampStability(_w[rating.value - 1]);
 
-  double _initialDifficulty(Rating rating) => _clampDifficulty(
-        _w[4] - math.exp(_w[5] * (rating.value - 1)) + 1,
-      );
+  double _initialDifficulty(Rating rating) =>
+      _clampDifficulty(_rawInitialDifficulty(rating));
+
+  double _rawInitialDifficulty(Rating rating) =>
+      _w[4] - math.exp(_w[5] * (rating.value - 1)) + 1;
 
   int _nextInterval(double stability) {
     final raw = stability /
@@ -541,7 +551,9 @@ class Fsrs {
   double _shortTermStability(double stability, Rating rating) {
     var increase = math.exp(_w[17] * (rating.value - 3 + _w[18])) *
         math.pow(stability, -_w[19]);
-    if (rating == Rating.good || rating == Rating.easy) {
+    // A same-day Hard, Good or Easy never lowers stability (py-fsrs #155,
+    // fsrs-rs `stability_short_term`); only Again may.
+    if (rating != Rating.again) {
       increase = math.max(increase, 1.0);
     }
     return _clampStability(stability * increase);
@@ -551,8 +563,10 @@ class Fsrs {
     final delta = -(_w[6] * (rating.value - 3));
     // Linear damping, then mean reversion toward the initial Easy difficulty.
     final damped = difficulty + (10.0 - difficulty) * delta / 9.0;
+    // The target is the unclamped initial Easy difficulty, as upstream: with
+    // optimised weights it is often below 1.
     final reverted =
-        _w[7] * _initialDifficulty(Rating.easy) + (1 - _w[7]) * damped;
+        _w[7] * _rawInitialDifficulty(Rating.easy) + (1 - _w[7]) * damped;
     return _clampDifficulty(reverted);
   }
 

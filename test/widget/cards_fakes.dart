@@ -177,9 +177,13 @@ class FakeReviewRepository implements ReviewRepository {
     this.newIds = const [],
     this.newLeft = 20,
     this.counts = const {},
+    this.fuzz = false,
   });
 
   final List<(String, CardSchedule)> due;
+
+  /// Whether [deckParams] turns fuzz on, as the app's defaults do.
+  final bool fuzz;
   final List<String> newIds;
   final int newLeft;
   final Map<String, DeckCounts> counts;
@@ -273,7 +277,7 @@ class FakeReviewRepository implements ReviewRepository {
 
   @override
   Future<FsrsParams> deckParams(String accountId, String deckId) async =>
-      FsrsParams(enableFuzz: false);
+      FsrsParams(enableFuzz: fuzz);
 
   @override
   Future<int> newLeftToday(String accountId, String deckId) async => newLeft;

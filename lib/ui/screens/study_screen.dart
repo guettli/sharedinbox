@@ -83,7 +83,10 @@ class _StudyScreenState extends ConsumerState<StudyScreen> {
       final params = await _reviews.deckParams(accountId, deckId);
       final newLeft = await _reviews.newLeftToday(accountId, deckId);
       if (!mounted) return;
-      _fsrs = Fsrs(params: params);
+      // Previews only, without fuzz: the stored due date is fuzzed by a seed
+      // from the review's `h`, which is not known yet, so a fuzzed label
+      // would usually name another day than the one stored.
+      _fsrs = Fsrs(params: params.copyWith(enableFuzz: false));
       final queue = _queue = StudyQueue(newLeft: newLeft);
       // Reviews are due at the start of a study day and learning cards
       // within the session: what is due within the hour is enough.
@@ -144,9 +147,9 @@ class _StudyScreenState extends ConsumerState<StudyScreen> {
     setState(() => _revealed = true);
   }
 
-  /// The schedule [rating] gives the current card at [nowMs]. Replay seeds
-  /// the fuzz of a review by its `h`, which is not known yet; the session
-  /// only needs the learning steps, which have no fuzz.
+  /// The schedule [rating] gives the current card at [nowMs], before fuzz:
+  /// the session only needs the learning steps, which have no fuzz, and a
+  /// label cannot know the review's fuzz seed.
   CardSchedule _preview(String cardId, Rating rating, int nowMs) =>
       _fsrs!.review(
         _queue!.scheduleOf(cardId) ?? CardSchedule.initial,
