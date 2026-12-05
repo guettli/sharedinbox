@@ -975,8 +975,10 @@ Reviews, schedules and upload are implemented in #1380:
   this device, own and remote, deduped by `(deviceId, seq)`; an own event
   with `segmentItemId` NULL is pending (in no segment yet). `card_schedule`
   is the derived cache per card (never synced), with the `paramsKey` of the
-  effective params it was computed with; a card without a counted review
-  has no row.
+  effective params it was computed with, which also holds `fsrsRevision`
+  (bumped when the formulas change; at start every stale row is replayed);
+  a card without a counted review has no row. Devices on app versions with
+  different revisions compute different schedules until both are updated.
 - **Rating** (`ReviewRepositoryImpl`): one transaction — `seq` and `h` from
   the store's clock, the insert, the recompute of that card
   (`CardScheduleWriter`) — then the HLC and `seq` high-water marks go to

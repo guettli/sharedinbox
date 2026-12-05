@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:sharedinbox/core/flashcards/fsrs.dart';
+import 'package:sharedinbox/core/flashcards/study_queue.dart'
+    show intervalLabel;
 import 'package:sharedinbox/core/models/card.dart' show FlashCard;
 import 'package:sharedinbox/core/services/encrypted_key_service.dart';
 import 'package:sharedinbox/di.dart';
@@ -39,8 +41,10 @@ Future<FakeReviewRepository> _pump(
   List<String> newIds = const ['n1', 'n2'],
   int newLeft = 20,
   List<FlashCard>? cards,
+  bool fuzz = false,
 }) async {
   final reviews = FakeReviewRepository(
+    fuzz: fuzz,
     due:
         due ?? [('r1', _schedule(CardState.review, const Duration(hours: -1)))],
     newIds: newIds,
@@ -119,6 +123,27 @@ void main() {
       tester.widget<Text>(find.byKey(const Key('studyInterval_easy'))).data,
       endsWith('d'),
     );
+  });
+
+  testWidgets('with fuzz on, the labels show the interval before fuzz',
+      (tester) async {
+    await _pump(tester, fuzz: true);
+    await tester.tap(find.byKey(const Key('studyReveal')));
+    await tester.pumpAndSettle();
+    // The stored due date is fuzzed by the review's own seed, unknown here;
+    // a label fuzzed with another seed would name some other day.
+    final plain = Fsrs(params: FsrsParams(enableFuzz: false));
+    final now = _now.millisecondsSinceEpoch;
+    final review = _schedule(CardState.review, const Duration(hours: -1));
+    for (final rating in [Rating.hard, Rating.good, Rating.easy]) {
+      expect(
+        tester
+            .widget<Text>(find.byKey(Key('studyInterval_${rating.name}')))
+            .data,
+        intervalLabel(plain, plain.review(review, rating, now), now),
+        reason: rating.name,
+      );
+    }
   });
 
   testWidgets('Good rates the card and the next one shows in the next frame',

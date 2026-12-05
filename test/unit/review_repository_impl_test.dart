@@ -405,6 +405,25 @@ void main() {
     );
   });
 
+  test('at start the watch replays schedules of older formulas', () async {
+    final a = await _ReviewDevice.open(fixture.server, fixture.keys);
+    await a.addCard('c1', 'deck-1');
+    await a.repo.rate(_acc, 'c1', Rating.good);
+    final current = await a.paramsKey('c1');
+    // As left by an app version with other formulas; no device state.
+    await a.db.customStatement(
+      "UPDATE card_schedule SET params_key = 'old' WHERE card_id = 'c1'",
+    );
+    final sub = a.schedules.watchParams();
+    addTearDown(sub.cancel);
+
+    final stopwatch = Stopwatch()..start();
+    while (await a.paramsKey('c1') != current) {
+      expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+  });
+
   test('a card arriving after its reviews is replayed with its deck options',
       () async {
     final a = await _ReviewDevice.open(fixture.server, fixture.keys);

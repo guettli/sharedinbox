@@ -268,6 +268,50 @@ void main() {
       }
     });
 
+    test('a same-day Hard never lowers stability (py-fsrs #155)', () {
+      final fsrs = _reference();
+      var card = fsrs.review(CardSchedule.initial, Rating.good, _t0);
+      const tenMin = Duration(minutes: 10);
+      card = fsrs.review(card, Rating.hard, _t0 + tenMin.inMilliseconds);
+      expect(card.stability, closeTo(defaultFsrsWeights[2], 1e-9));
+      card = fsrs.review(card, Rating.good, _t0 + 2 * tenMin.inMilliseconds);
+      // Without the floor: S 1.9884 and 2 days.
+      expect(card.stability, closeTo(3.5362, 1e-4));
+      expect(_ivlDays(fsrs, card), 4);
+    });
+
+    test('mean reversion aims at the unclamped Easy difficulty (#133)', () {
+      // py-fsrs 6.x defaults: their initial Easy difficulty is -4.77.
+      const weights = [
+        0.212, 1.2931, 2.3065, 8.2956, 6.4133, 0.8334, 3.0194, 0.001, //
+        1.8722, 0.1666, 0.796, 1.4835, 0.0614, 0.2629, 1.6483, 0.6014,
+        1.8729, 0.5425, 0.0912, 0.0658, 0.1542,
+      ];
+      final fsrs = Fsrs(
+        params: FsrsParams(weights: weights, enableFuzz: false),
+        tz: _utc,
+      );
+      final card = CardSchedule(
+        state: CardState.review,
+        step: null,
+        stability: 10,
+        difficulty: 5,
+        dueMs: _t0,
+        lastReviewMs: _t0 - 10 * Duration.millisecondsPerDay,
+        reps: 3,
+        lapses: 0,
+      );
+      // Clamped to 1 instead: 4.9960 and 8.3475.
+      expect(
+        fsrs.review(card, Rating.good, _t0).difficulty,
+        closeTo(4.9902, 1e-4),
+      );
+      expect(
+        fsrs.review(card, Rating.again, _t0).difficulty,
+        closeTo(8.3418, 1e-4),
+      );
+    });
+
     test('test_learning_card_rate_hard_one_learning_step', () {
       final fsrs = _reference(learningSteps: const [Duration(minutes: 10)]);
       final card = fsrs.review(CardSchedule.initial, Rating.hard, _t0);

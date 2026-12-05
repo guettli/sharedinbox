@@ -84,31 +84,39 @@ class CardScheduleWriter {
 
   /// Replays the affected decks whenever device state (`fsrs.params`,
   /// `deck.<deckId>.options`) of any account changes, and once at the
-  /// start. Cancel the subscription to stop.
+  /// start for every account with schedules: an app update that changed
+  /// the formulas ([fsrsRevision]) makes them stale without any device
+  /// state. Cancel the subscription to stop.
   StreamSubscription<void> watchParams() {
-    var tail = Future<void>.value();
+    var tail = (db.selectOnly(db.cardSchedules, distinct: true)
+          ..addColumns([db.cardSchedules.accountId]))
+        .map((r) => r.read(db.cardSchedules.accountId)!)
+        .get()
+        .then(_refreshAccounts, onError: (Object _) {});
     return (db.selectOnly(db.mailObjectDeviceStates, distinct: true)
           ..addColumns([db.mailObjectDeviceStates.accountId]))
         .map((r) => r.read(db.mailObjectDeviceStates.accountId)!)
         .watch()
         .listen((accountIds) {
-      tail = tail.then((_) async {
-        for (final accountId in accountIds) {
-          try {
-            await refreshParams(accountId);
-          } catch (e) {
-            unawaited(
-              appLogger?.warn(
-                'review.params_replay_failed',
-                'Could not replay the reviews after a params change',
-                accountId: accountId,
-                data: {'error': e.toString()},
-              ),
-            );
-          }
-        }
-      });
+      tail = tail.then((_) => _refreshAccounts(accountIds));
     });
+  }
+
+  Future<void> _refreshAccounts(List<String> accountIds) async {
+    for (final accountId in accountIds) {
+      try {
+        await refreshParams(accountId);
+      } catch (e) {
+        unawaited(
+          appLogger?.warn(
+            'review.params_replay_failed',
+            'Could not replay the reviews after a params change',
+            accountId: accountId,
+            data: {'error': e.toString()},
+          ),
+        );
+      }
+    }
   }
 
   Future<void> _recomputeChunk(
