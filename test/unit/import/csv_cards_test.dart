@@ -25,6 +25,24 @@ void main() {
       ]);
       expect(parseCsv(''), isEmpty);
     });
+
+    test('detectCsvDelimiter: the one every line has as often', () {
+      // Excel (German): the comma is text, the semicolon separates.
+      expect(detectCsvDelimiter('Apfel, rot;apple\nHund;dog\n'), ';');
+      expect(detectCsvDelimiter('Ja, nein, vielleicht;yes\nHund;dog'), ';');
+      // A tie on one line: a semicolon is rarer in text than a comma.
+      expect(detectCsvDelimiter('a;b,c\n'), ';');
+      expect(detectCsvDelimiter('a\tb, c\r\nd\te\r\n'), '\t');
+      // A comma file with a semicolon in some text stays a comma file.
+      expect(detectCsvDelimiter('a;x,b\nc,d\ne,f\n'), ',');
+      // Quotes hide separators and line breaks, also across lines.
+      expect(detectCsvDelimiter('"x;y\nz;w",b\nc,d\n'), ',');
+      expect(detectCsvDelimiter('\uFEFFfront;back\nHallo;hello\n'), ';');
+      // Nothing consistent: the most in the first line, else a comma.
+      expect(detectCsvDelimiter('a;b;c\nx;y\n'), ';');
+      expect(detectCsvDelimiter('just a front\nanother\n'), ',');
+      expect(detectCsvDelimiter(''), ',');
+    });
   });
 
   group('parseCsvCards', () {
@@ -65,6 +83,19 @@ void main() {
       expect(a.cardId, hasLength(22));
       expect(b.cardId, a.cardId);
       expect(other.cardId, isNot(a.cardId));
+    });
+
+    test('a semicolon or tab separator is detected (Excel, German)', () {
+      for (final sep in [';', '\t']) {
+        final cards = parseCsvCards(
+          'front${sep}back${sep}tags${sep}deck\n'
+          'Apfel, rot$sep"apple; red"${sep}fruit${sep}German\n',
+        ).cards;
+        expect(cards.single.content.front, 'Apfel, rot', reason: sep);
+        expect(cards.single.content.back, 'apple; red', reason: sep);
+        expect(cards.single.content.tags, ['fruit'], reason: sep);
+        expect(cards.single.deckName, 'German', reason: sep);
+      }
     });
 
     test('without a header the first row is a card', () {
