@@ -99,6 +99,18 @@ void main() {
     expect(find.text('French'), findsOneWidget);
 
     await _menu(tester, 'deck-1', 'deckRename');
+    // The field starts with the current name; keeping it saves nothing.
+    final field = tester.widget<TextField>(find.byType(TextField).last);
+    expect(field.controller!.text, 'Spanish');
+    expect(
+      field.controller!.selection,
+      const TextSelection(baseOffset: 0, extentOffset: 7),
+    );
+    await tester.tap(find.text('Rename'));
+    await tester.pumpAndSettle();
+    expect(cards.renamed, isEmpty);
+
+    await _menu(tester, 'deck-1', 'deckRename');
     await tester.enterText(find.byType(TextField).last, 'Español');
     await tester.tap(find.text('Rename'));
     await tester.pumpAndSettle();

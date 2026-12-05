@@ -180,8 +180,9 @@ class _DecksViewState extends ConsumerState<DecksView> {
       title: 'Rename deck',
       confirmLabel: 'Rename',
       labelText: 'Name',
+      initialText: deck.name,
     );
-    if (name == null || !mounted) return;
+    if (name == null || name == deck.name || !mounted) return;
     await _write(
       () => ref
           .read(cardRepositoryProvider)
