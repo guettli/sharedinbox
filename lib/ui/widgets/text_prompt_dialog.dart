@@ -19,6 +19,7 @@ Future<String?> showTextPrompt(
   int maxLines = 1,
   TextInputType? keyboardType,
   TextCapitalization textCapitalization = TextCapitalization.none,
+  String initialText = '',
 }) async {
   final text = await showDialog<String>(
     context: context,
@@ -31,6 +32,7 @@ Future<String?> showTextPrompt(
       maxLines: maxLines,
       keyboardType: keyboardType,
       textCapitalization: textCapitalization,
+      initialText: initialText,
     ),
   );
   final trimmed = text?.trim();
@@ -47,6 +49,7 @@ class _TextPromptDialog extends StatefulWidget {
     required this.maxLines,
     required this.keyboardType,
     required this.textCapitalization,
+    required this.initialText,
   });
 
   final String title;
@@ -57,13 +60,23 @@ class _TextPromptDialog extends StatefulWidget {
   final int maxLines;
   final TextInputType? keyboardType;
   final TextCapitalization textCapitalization;
+  final String initialText;
 
   @override
   State<_TextPromptDialog> createState() => _TextPromptDialogState();
 }
 
 class _TextPromptDialogState extends State<_TextPromptDialog> {
-  final _controller = TextEditingController();
+  // Selected, so typing replaces it and an edit starts from the old text.
+  late final _controller = TextEditingController.fromValue(
+    TextEditingValue(
+      text: widget.initialText,
+      selection: TextSelection(
+        baseOffset: 0,
+        extentOffset: widget.initialText.length,
+      ),
+    ),
+  );
 
   @override
   void dispose() {
