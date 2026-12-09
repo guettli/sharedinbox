@@ -51,19 +51,37 @@ String buildSyncEntryMarkdown(SyncLogEntry entry) {
   buf.writeln('| Status | $statusLabel |');
   buf.writeln('| Emails fetched | ${entry.emailsFetched} |');
   buf.writeln('| Emails up-to-date | ${entry.emailsSkipped} |');
-  buf.writeln('| Mailboxes synced | ${entry.mailboxesSynced} |');
+  buf.writeln('| Folders listed | ${entry.mailboxesSynced} |');
+  final foldersSynced = _foldersSyncedLabel(entry);
+  if (foldersSynced != null) {
+    buf.writeln('| Folders synced | $foldersSynced |');
+  }
   buf.writeln('| Pending changes flushed | ${entry.pendingFlushed} |');
-  buf.writeln('| Data transferred | ${_fmtBytes(entry.bytesTransferred)} |');
+  buf.writeln('| Mail downloaded | ${_fmtBytes(entry.bytesTransferred)} |');
   if (entry.mailboxStats.isNotEmpty) {
     buf.writeln();
-    buf.writeln('### Per mailbox');
+    buf.writeln('### Per folder');
     buf.writeln();
-    buf.writeln('| Mailbox | Fetched | Up-to-date | Duration |');
+    buf.writeln('| Folder | Fetched | Up-to-date | Duration |');
     buf.writeln('|---------|---------|------------|----------|');
     for (final m in entry.mailboxStats) {
       final dur = m.duration != null ? _fmtDuration(m.duration!) : '-';
-      final label = m.mailboxName ?? m.mailboxPath;
-      buf.writeln('| $label | ${m.fetched} | ${m.skipped} | $dur |');
+      if (m.failed) {
+        buf.writeln('| ${m.label} | failed | - | $dur |');
+        continue;
+      }
+      buf.writeln('| ${m.label} | ${m.fetched} | ${m.skipped} | $dur |');
+    }
+    // Each failed folder with its own cause: the entry's error names one
+    // cause only, and folders can fail for different reasons.
+    final failed = entry.mailboxStats.where((m) => m.failed).toList();
+    if (failed.isNotEmpty) {
+      buf.writeln();
+      buf.writeln('**Failed folders:**');
+      buf.writeln();
+      for (final m in failed) {
+        buf.writeln('- ${m.label}: ${m.error}');
+      }
     }
   }
   if (entry.errorMessage != null) {
@@ -89,6 +107,15 @@ String buildSyncEntryMarkdown(SyncLogEntry entry) {
     buf.writeln('```');
   }
   return buf.toString();
+}
+
+/// "26 of 27" — the folders of [entry] that synced, of all it tried. Null
+/// when the entry has no per-folder rows.
+String? _foldersSyncedLabel(SyncLogEntry entry) {
+  final stats = entry.mailboxStats;
+  if (stats.isEmpty) return null;
+  final ok = stats.where((m) => !m.failed).length;
+  return '$ok of ${stats.length}';
 }
 
 class SyncLogScreen extends ConsumerStatefulWidget {
@@ -280,7 +307,9 @@ class _SyncLogTile extends StatelessWidget {
                 _row(context, 'Protocol', entry.protocol.toUpperCase()),
               _row(context, 'Emails fetched', '${entry.emailsFetched}'),
               _row(context, 'Emails up-to-date', '${entry.emailsSkipped}'),
-              _row(context, 'Mailboxes synced', '${entry.mailboxesSynced}'),
+              _row(context, 'Folders listed', '${entry.mailboxesSynced}'),
+              if (_foldersSyncedLabel(entry) case final synced?)
+                _row(context, 'Folders synced', synced),
               _row(
                 context,
                 'Pending changes flushed',
@@ -288,7 +317,7 @@ class _SyncLogTile extends StatelessWidget {
               ),
               _row(
                 context,
-                'Data transferred',
+                'Mail downloaded',
                 _fmtBytes(entry.bytesTransferred),
               ),
               if (entry.mailboxStats.isNotEmpty) ...[
@@ -297,14 +326,16 @@ class _SyncLogTile extends StatelessWidget {
                     top: AppSpacing.sm,
                     bottom: AppSpacing.xs,
                   ),
-                  child: Text('Per mailbox', style: mutedSmallStyle),
+                  child: Text('Per folder', style: mutedSmallStyle),
                 ),
                 for (final m in entry.mailboxStats)
                   _row(
                     context,
-                    '  ${m.mailboxName ?? m.mailboxPath}',
+                    '  ${m.label}',
                     [
-                      '${m.fetched} new · ${m.skipped} up-to-date',
+                      if (m.failed) 'failed: ${m.error}',
+                      if (!m.failed)
+                        '${m.fetched} new · ${m.skipped} up-to-date',
                       if (m.duration != null) _fmtDuration(m.duration!),
                     ].join(' · '),
                   ),

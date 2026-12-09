@@ -468,6 +468,13 @@ class SyncLogMailboxes extends Table {
   // so this holds the label (e.g. "Inbox"). Nullable so pre-v44 rows still
   // load — the UI falls back to mailboxPath when this is null.
   TextColumn get mailboxName => text().nullable()();
+  // Added in schema v90: the folder's hierarchical path (e.g.
+  // "[Gmail]/Drafts"), so two folders with the same leaf name tell apart in
+  // the report. Null for older rows — the UI falls back to mailboxName.
+  TextColumn get mailboxDisplayPath => text().nullable()();
+  // Added in schema v90: why this folder failed in the cycle; null when it
+  // synced. A failed folder used to be missing from the per-folder table.
+  TextColumn get errorMessage => text().nullable()();
 }
 
 /// Stores the result of the periodic "ground truth" verification.
@@ -2765,6 +2772,20 @@ class AppDatabase extends _$AppDatabase {
         await m.createTable(cardSchedules);
       }
       await _createReviewIndexes();
+    }
+    if (from < 90 && await _tableExists(this, 'sync_log_mailboxes')) {
+      // Per-folder display path and failure of a sync cycle. Each step
+      // re-runnable (#1084).
+      await _addColumnIfMissing(
+        m,
+        syncLogMailboxes,
+        syncLogMailboxes.mailboxDisplayPath,
+      );
+      await _addColumnIfMissing(
+        m,
+        syncLogMailboxes,
+        syncLogMailboxes.errorMessage,
+      );
     }
   }
 
