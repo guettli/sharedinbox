@@ -126,6 +126,56 @@ void main() {
     expect(entry.mailboxStats.first.mailboxName, 'Inbox');
   });
 
+  test('stores and retrieves per-mailbox display path and error', () async {
+    final repo = SyncLogRepositoryImpl(db);
+    final start = DateTime(2024, 6, 1, 10);
+    final end = DateTime(2024, 6, 1, 10, 0, 30);
+
+    await repo.log(
+      accountId: 'acc1',
+      success: true,
+      protocol: 'imap',
+      emailsFetched: 0,
+      emailsSkipped: 0,
+      mailboxesSynced: 2,
+      pendingFlushed: 0,
+      bytesTransferred: 0,
+      startedAt: start,
+      finishedAt: end,
+      mailboxStats: const [
+        MailboxSyncStats(
+          mailboxPath: '[Gmail]/Starred',
+          mailboxName: 'Starred',
+          mailboxDisplayPath: '[Gmail]/Starred',
+          fetched: 0,
+          skipped: 0,
+          bytesTransferred: 0,
+          error: 'timeout',
+        ),
+        MailboxSyncStats(
+          mailboxPath: 'INBOX',
+          mailboxName: 'INBOX',
+          mailboxDisplayPath: 'INBOX',
+          fetched: 0,
+          skipped: 3,
+          bytesTransferred: 0,
+        ),
+      ],
+    );
+
+    final entries = await repo.observeSyncLogs('acc1').first;
+    final entry = entries.firstWhere((e) => e.startedAt == start);
+    final starred = entry.mailboxStats
+        .firstWhere((m) => m.mailboxPath == '[Gmail]/Starred');
+    expect(starred.mailboxDisplayPath, '[Gmail]/Starred');
+    expect(starred.label, '[Gmail]/Starred');
+    expect(starred.error, 'timeout');
+    expect(starred.failed, isTrue);
+    final inbox =
+        entry.mailboxStats.firstWhere((m) => m.mailboxPath == 'INBOX');
+    expect(inbox.failed, isFalse);
+  });
+
   test('mailboxName is null when not provided (legacy rows)', () async {
     final repo = SyncLogRepositoryImpl(db);
     final start = DateTime(2024, 5, 1, 10);

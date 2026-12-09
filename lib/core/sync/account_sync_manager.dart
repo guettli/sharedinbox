@@ -1051,7 +1051,7 @@ class _AccountSync with _KickableWait {
           _appLogger.info(
             'sync.cycle.complete',
             'IMAP sync ok: ${stats.emailsFetched} new, '
-                '${stats.mailboxesSynced} mailboxes'
+                '${stats.mailboxesSynced} folders listed'
                 '${fetchedFolders != null ? ' — new mail in $fetchedFolders' : ''}',
             accountId: account.id,
             syncLogId: syncLogId == 0 ? null : syncLogId,
@@ -1580,7 +1580,7 @@ class _JmapAccountSync with _KickableWait {
           _appLogger.info(
             'sync.cycle.complete',
             'JMAP sync ok: ${stats.emailsFetched} new, '
-                '${stats.mailboxesSynced} mailboxes'
+                '${stats.mailboxesSynced} folders listed'
                 '${fetchedFolders != null ? ' — new mail in $fetchedFolders' : ''}',
             accountId: account.id,
             syncLogId: syncLogId == 0 ? null : syncLogId,
@@ -1992,6 +1992,20 @@ Future<_FolderSyncOutcome> _syncFolders({
       // One folder must not stop the folders behind it from being tried, nor
       // discard what earlier folders already synced (#967).
       failures.add(_MailboxFailure(mailbox.displayPath, e, st));
+      // Listed too, so the per-folder table accounts for every folder the
+      // cycle tried — a failed one used to be missing from it.
+      mailboxStats.add(
+        MailboxSyncStats(
+          mailboxPath: mailbox.path,
+          mailboxName: mailbox.name,
+          mailboxDisplayPath: mailbox.displayPath,
+          fetched: 0,
+          skipped: 0,
+          bytesTransferred: 0,
+          duration: DateTime.now().difference(mailboxStart),
+          error: syncErrorMessage(e),
+        ),
+      );
     }
   }
 
@@ -2179,8 +2193,7 @@ class _SyncStats {
 /// Human-readable path for a per-folder stat, preferring the hierarchical
 /// display path and falling back to the leaf name then the raw (possibly
 /// opaque JMAP) path — so the app log never shows a bare "a"/"b"/"c" id.
-String _folderLabel(MailboxSyncStats s) =>
-    s.mailboxDisplayPath ?? s.mailboxName ?? s.mailboxPath;
+String _folderLabel(MailboxSyncStats s) => s.label;
 
 /// Builds the structured `folders` payload for a `sync.cycle.complete` app-log
 /// entry: one self-describing entry per synced mailbox with its long path and
@@ -2195,6 +2208,7 @@ List<Map<String, Object?>> _folderSyncData(List<MailboxSyncStats> stats) {
         'displayPath': _folderLabel(s),
         'fetched': s.fetched,
         'skipped': s.skipped,
+        if (s.error != null) 'error': s.error,
       },
   ];
 }

@@ -7,6 +7,7 @@ class MailboxSyncStats {
     required this.skipped,
     required this.bytesTransferred,
     this.duration,
+    this.error,
   });
 
   // Stable identifier: folder path for IMAP, opaque JMAP mailbox id for JMAP.
@@ -14,15 +15,25 @@ class MailboxSyncStats {
   // Human-readable display name; null for pre-v44 rows (renderer falls back
   // to mailboxPath).
   final String? mailboxName;
-  // Hierarchical, human-readable path (e.g. "Archive/2026"). Populated for the
-  // live sync cycle so the app log can name folders by their long path rather
-  // than the opaque JMAP id; not persisted, so it is null for rows read back
-  // from the sync-log table.
+  // Hierarchical, human-readable path (e.g. "Archive/2026"), so the app log
+  // and the sync report name folders by their long path rather than the
+  // opaque JMAP id — and two folders with the same leaf name ("Drafts" and
+  // "[Gmail]/Drafts") stay apart. Persisted since schema v90; null for older
+  // rows.
   final String? mailboxDisplayPath;
   final int fetched;
   final int skipped;
   final int bytesTransferred;
   final Duration? duration;
+  // Why the folder failed in this cycle; null when it synced. Failed folders
+  // are listed too, so the table accounts for every folder the cycle tried.
+  final String? error;
+
+  bool get failed => error != null;
+
+  /// The name the report shows: the long path when known, else the leaf
+  /// name, else the raw (possibly opaque JMAP) path.
+  String get label => mailboxDisplayPath ?? mailboxName ?? mailboxPath;
 }
 
 class SyncLogEntry {

@@ -217,7 +217,7 @@ class MailboxProgressRow extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
       child: Row(
         children: [
-          Expanded(child: Text(stats.mailboxName ?? stats.mailboxPath)),
+          Expanded(child: Text(stats.label)),
           const SizedBox(width: AppSpacing.sm),
           // Flexible, not a bare Text: an unconstrained trailing child takes
           // its intrinsic width, which at large text scales squeezes the

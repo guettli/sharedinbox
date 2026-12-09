@@ -604,11 +604,17 @@ void main() {
         4,
         reason: 'INBOX fetched 3 and Sent fetched 1 before the cycle ended',
       );
+      final stats = (failure[#mailboxStats] as List).cast<MailboxSyncStats>();
       expect(
-        (failure[#mailboxStats] as List).length,
+        stats.where((s) => !s.failed).length,
         2,
         reason: 'per-folder stats must survive the failure',
       );
+      // The failed folder is listed too, so the report's table accounts for
+      // every folder the cycle tried.
+      final failed = stats.where((s) => s.failed).toList();
+      expect(failed.map((s) => s.mailboxPath), ['Archive']);
+      expect(failed.single.error, isNotEmpty);
     });
 
     test('names the folder that failed and why', () async {

@@ -60,6 +60,8 @@ class SyncLogRepositoryImpl implements SyncLogRepository {
                   bytesTransferred: Value(s.bytesTransferred),
                   durationMs: Value(s.duration?.inMilliseconds),
                   mailboxName: Value(s.mailboxName),
+                  mailboxDisplayPath: Value(s.mailboxDisplayPath),
+                  errorMessage: Value(s.error),
                 ),
               );
         }
@@ -87,6 +89,7 @@ class SyncLogRepositoryImpl implements SyncLogRepository {
         final mailboxRows = await (_db.select(_db.syncLogMailboxes)
               ..where((t) => t.syncLogId.equals(r.id))
               ..orderBy([
+                (t) => OrderingTerm.asc(t.mailboxDisplayPath),
                 (t) => OrderingTerm.asc(t.mailboxName),
                 (t) => OrderingTerm.asc(t.mailboxPath),
               ]))
@@ -112,6 +115,8 @@ class SyncLogRepositoryImpl implements SyncLogRepository {
                   (m) => MailboxSyncStats(
                     mailboxPath: m.mailboxPath,
                     mailboxName: m.mailboxName,
+                    mailboxDisplayPath: m.mailboxDisplayPath,
+                    error: m.errorMessage,
                     fetched: m.fetched,
                     skipped: m.skipped,
                     bytesTransferred: m.bytesTransferred,
