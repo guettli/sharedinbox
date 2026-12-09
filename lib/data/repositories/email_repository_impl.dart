@@ -179,6 +179,10 @@ class EmailRepositoryImpl implements EmailRepository {
   // ignore: close_sinks
   final _changeCtrl = StreamController<String>.broadcast();
 
+  /// Per account, the IMAP connection the last folder sync left logged in,
+  /// for the next folder of the same cycle ([_SyncImap._takeSyncClient]).
+  final Map<String, _PooledSyncClient> _syncClients = {};
+
   imap.ImapClient? _bodyClient;
   String? _bodyClientAccountId;
   bool _bodyClientBusy = false;
@@ -211,12 +215,16 @@ class EmailRepositoryImpl implements EmailRepository {
   String _effectiveUsername(account_model.Account account) =>
       account.username.isNotEmpty ? account.username : account.email;
 
-  /// Closes the pooled body-fetch connection and cancels its idle timer.
+  /// Closes the pooled body-fetch and sync connections and cancels their idle
+  /// timers.
   ///
   /// Call this when a repository instance is done with (e.g. the one
   /// BodyCacheService builds per run) so the connection is not held until the
   /// idle timer fires. Safe to call more than once.
-  Future<void> dispose() => _closePooledBodyClient();
+  Future<void> dispose() async {
+    await _closePooledSyncClients();
+    await _closePooledBodyClient();
+  }
 
   // ── Threads (email_repository_impl/threads.dart) ───────────────────────────
 
