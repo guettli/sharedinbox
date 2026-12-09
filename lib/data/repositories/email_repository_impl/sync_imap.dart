@@ -43,6 +43,41 @@ const _forceFullKey = 'forceFull';
 const _rematchDeferLimit = Duration(hours: 24);
 const _rematchDeferAttempts = 3;
 
+/// How long a folder sync's logged-in connection waits for the next folder.
+/// The folders of one cycle follow each other within milliseconds; the next
+/// cycle is minutes away and connects anew.
+const _syncClientIdle = Duration(seconds: 15);
+
+/// An IMAP connection kept logged in between the folder syncs of a cycle.
+///
+/// Before, every folder opened its own connection: TLS handshake, LOGIN and
+/// a LIST for the path separator, 28 logins in 97 s for a Gmail account with
+/// 28 folders — and Gmail answers slowly when logged into that often.
+class _PooledSyncClient {
+  _PooledSyncClient({
+    required this.client,
+    required this.server,
+    required this.username,
+    required this.password,
+    required this.logSink,
+    required this.idleTimer,
+  });
+
+  final imap.ImapClient client;
+
+  /// Host, port and TLS of the server it is connected to: an edited account
+  /// must not keep talking to the old server.
+  final String server;
+  final String username;
+  final String password;
+
+  /// The protocol-log capture sink of the zone the connection was made in
+  /// ([verboseLogKey]): its trace goes there, so only a sync with the same
+  /// sink may reuse it.
+  final Object? logSink;
+  final Timer idleTimer;
+}
+
 extension _SyncImap on EmailRepositoryImpl {
   Future<model.ImapMailboxState?> _lastImapMailboxState(
     String accountId,
@@ -65,6 +100,73 @@ extension _SyncImap on EmailRepositoryImpl {
   ) =>
       _imapConnect(account, _effectiveUsername(account), password);
 
+  /// A logged-in connection for a folder sync of [account]: the one the
+  /// previous folder sync left ([reused]), else a new one. Taken out of the
+  /// pool, so a concurrent sync of the same account connects on its own.
+  Future<({imap.ImapClient client, bool reused})> _takeSyncClient(
+    account_model.Account account,
+    String password,
+  ) async {
+    final pooled = _syncClients.remove(account.id);
+    if (pooled != null) {
+      pooled.idleTimer.cancel();
+      if (pooled.client.isConnected &&
+          pooled.server == _syncServerKey(account) &&
+          pooled.username == _effectiveUsername(account) &&
+          pooled.password == password &&
+          identical(pooled.logSink, Zone.current[verboseLogKey])) {
+        return (client: pooled.client, reused: true);
+      }
+      unawaited(closeImapClient(pooled.client));
+    }
+    return (client: await _connectImapAs(account, password), reused: false);
+  }
+
+  /// Hands [client] back after a folder sync of [account]: kept for the next
+  /// folder when the sync went through ([healthy]) and no other connection
+  /// of the account is kept, else logged out. A failed sync may have left
+  /// the connection in any state (a timed-out command, a half-read answer),
+  /// so it is never reused.
+  Future<void> _releaseSyncClient(
+    account_model.Account account,
+    String password,
+    imap.ImapClient client, {
+    required bool healthy,
+  }) async {
+    if (!healthy ||
+        !client.isConnected ||
+        _syncClients.containsKey(account.id)) {
+      await closeImapClient(client);
+      return;
+    }
+    _syncClients[account.id] = _PooledSyncClient(
+      client: client,
+      server: _syncServerKey(account),
+      username: _effectiveUsername(account),
+      password: password,
+      logSink: Zone.current[verboseLogKey],
+      idleTimer: Timer(_syncClientIdle, () {
+        final pooled = _syncClients[account.id];
+        if (pooled == null || !identical(pooled.client, client)) return;
+        _syncClients.remove(account.id);
+        unawaited(closeImapClient(client));
+      }),
+    );
+  }
+
+  String _syncServerKey(account_model.Account account) =>
+      '${account.imapHost}:${account.imapPort}:${account.imapSsl}';
+
+  /// Logs out every kept sync connection ([EmailRepositoryImpl.dispose]).
+  Future<void> _closePooledSyncClients() async {
+    final pooled = _syncClients.values.toList();
+    _syncClients.clear();
+    for (final p in pooled) {
+      p.idleTimer.cancel();
+      await closeImapClient(p.client);
+    }
+  }
+
   Future<model.SyncEmailsResult> _syncEmailsImap(
     account_model.Account account,
     String password,
@@ -81,18 +183,38 @@ extension _SyncImap on EmailRepositoryImpl {
       account.id,
       _flagReconcileDueKey(mailboxPath, jmap: false),
     );
-    final client = await _connectImapAs(account, password);
+    var (:client, :reused) = await _takeSyncClient(account, password);
+    var failed = false;
     try {
       // Only request CONDSTORE if the server advertises it. Servers that don't
       // support the extension may reject SELECT with (CONDSTORE) with BAD.
       final supportsCondStore = client.serverInfo.supports('CONDSTORE') ||
           client.serverInfo.supports('QRESYNC');
-      final imap.Mailbox selectedMailbox;
+      // Not final: assigned again when a kept connection is replaced below.
+      imap.Mailbox selectedMailbox;
       try {
-        selectedMailbox = await client.selectUnicodeMailboxByPath(
-          mailboxPath,
-          enableCondStore: supportsCondStore,
-        );
+        try {
+          selectedMailbox = await client.selectUnicodeMailboxByPath(
+            mailboxPath,
+            enableCondStore: supportsCondStore,
+          );
+        } catch (e) {
+          // Only a lost connection: any other answer (a NO, a BAD, a
+          // throttled server) is the folder's, and another login would not
+          // change it.
+          if (!reused || !isImapConnectionLost(e)) rethrow;
+          // The kept connection died while it waited (the server closed it,
+          // the network changed): the reuse must never turn a folder that
+          // syncs into a failure, so retry once on a new one.
+          log('IMAP: kept sync connection failed ($e) — reconnecting');
+          await closeImapClient(client, logout: false);
+          reused = false;
+          client = await _connectImapAs(account, password);
+          selectedMailbox = await client.selectUnicodeMailboxByPath(
+            mailboxPath,
+            enableCondStore: supportsCondStore,
+          );
+        }
       } catch (e) {
         if (!isImapMailboxNotFound(e)) rethrow;
         // Only a definite answer removes the folder and its cached mail:
@@ -363,8 +485,11 @@ extension _SyncImap on EmailRepositoryImpl {
           bytesTransferred: bytes,
         );
       }
+    } catch (_) {
+      failed = true;
+      rethrow;
     } finally {
-      await closeImapClient(client);
+      await _releaseSyncClient(account, password, client, healthy: !failed);
     }
   }
 
