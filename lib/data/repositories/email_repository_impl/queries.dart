@@ -164,6 +164,50 @@ extension _Queries on EmailRepositoryImpl {
         .map((rows) => rows.map(_threadRowToModel).toList());
   }
 
+  Stream<List<model.EmailThread>> _observeStarredThreads(
+    String accountId, {
+    int limit = 50,
+  }) {
+    // Folders whose starred mail the server's Starred folder leaves out
+    // (Trash, Junk) or that only duplicate others (All Mail, Starred itself).
+    // A thread row of a folder the account no longer lists stays out too.
+    final query = _db.select(_db.threads).join([
+      innerJoin(
+        _db.mailboxes,
+        _db.mailboxes.accountId.equalsExp(_db.threads.accountId) &
+            _db.mailboxes.path.equalsExp(_db.threads.mailboxPath),
+      ),
+    ]);
+    query
+      ..where(
+        _db.threads.accountId.equals(accountId) &
+            _db.threads.isFlagged.equals(true) &
+            (_db.mailboxes.role.isNull() |
+                _db.mailboxes.role
+                    .isNotIn(const ['trash', 'junk', 'all', 'flagged'])),
+      )
+      ..orderBy([
+        OrderingTerm.desc(_db.threads.latestDate),
+        OrderingTerm.desc(_db.threads.latestUid),
+        OrderingTerm.desc(_db.threads.id),
+        OrderingTerm.asc(_db.threads.mailboxPath),
+      ]);
+    return query.watch().map((rows) {
+      // Gmail lists a conversation once although its mail carries several
+      // labels (a folder each here): keep its first, i.e. newest, row. The
+      // limit applies after that, so a page is full whenever more exist.
+      final seen = <String>{};
+      final threads = <model.EmailThread>[];
+      for (final row in rows) {
+        final t = _threadRowToModel(row.readTable(_db.threads));
+        if (!seen.add(t.threadId)) continue;
+        threads.add(t);
+        if (threads.length >= limit) break;
+      }
+      return threads;
+    });
+  }
+
   Stream<List<model.EmailThread>> _observeAllInboxThreads({int limit = 50}) {
     final query = _db.select(_db.threads).join([
       innerJoin(

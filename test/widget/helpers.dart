@@ -512,6 +512,18 @@ class FakeEmailRepository implements EmailRepository {
   Stream<List<EmailThread>> observeAllInboxThreads({int limit = 50}) =>
       Stream.value(_emails.map(_toThread).toList());
 
+  @override
+  Stream<List<EmailThread>> observeStarredThreads(
+    String accountId, {
+    int limit = 50,
+  }) =>
+      Stream.value(
+        _emails
+            .where((e) => e.accountId == accountId && e.isFlagged)
+            .map(_toThread)
+            .toList(),
+      );
+
   static EmailThread _toThread(Email e) => EmailThread(
         threadId: e.threadId ?? e.id,
         subject: e.subject,
@@ -835,6 +847,9 @@ class FakeEmailRepository implements EmailRepository {
 
   @override
   Future<void> sweepRowsOutsideFolders(String accountId) async {}
+
+  @override
+  Future<void> sweepStarredFolderRows(String accountId) async {}
 
   @override
   Future<void> clearMailboxForResync(

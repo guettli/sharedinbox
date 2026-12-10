@@ -1225,6 +1225,9 @@ class _AccountSync with _KickableWait {
     await _emails.flushOutbox(account.id, password);
     final mailboxesSynced = await _mailboxes.syncMailboxes(account.id);
     final mailboxes = await _mailboxes.observeMailboxes(account.id).first;
+    // IMAP's Starred folder is no longer synced: drop what an older
+    // version stored there (a no-op once done).
+    await _emails.sweepStarredFolderRows(account.id);
     final folders = await _syncFolders(
       mailboxes: mailboxes,
       accountId: account.id,

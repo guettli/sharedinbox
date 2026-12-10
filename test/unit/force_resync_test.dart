@@ -83,6 +83,7 @@ const _allMail = Mailbox(
 
   when(e.clearForResync(_accountId)).thenAnswer((_) async {});
   when(e.sweepRowsOutsideFolders(_accountId)).thenAnswer((_) async {});
+  when(e.sweepStarredFolderRows(any)).thenAnswer((_) async {});
   when(e.clearMailboxForResync(_accountId, _inbox.path))
       .thenAnswer((_) async {});
   when(e.watchJmapPush(any, any)).thenAnswer((_) => const Stream.empty());

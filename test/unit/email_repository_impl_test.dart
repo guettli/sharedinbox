@@ -1534,6 +1534,88 @@ void main() {
       },
     );
 
+    test(
+      'observeStarredThreads lists the starred threads of the other folders, '
+      'once per conversation, without Trash, Junk, All Mail and Starred',
+      () async {
+        final r = _makeRepos();
+        await r.accounts.addAccount(_account, 'pw');
+        for (final (path, role) in [
+          ('INBOX', 'inbox'),
+          ('Work', null),
+          ('[Gmail]/Trash', 'trash'),
+          ('[Gmail]/Spam', 'junk'),
+          ('[Gmail]/All Mail', 'all'),
+          ('[Gmail]/Starred', 'flagged'),
+        ]) {
+          await r.db.into(r.db.mailboxes).insert(
+                MailboxesCompanion.insert(
+                  id: 'acc-1:$path',
+                  accountId: 'acc-1',
+                  path: path,
+                  name: path,
+                  role: Value(role),
+                ),
+              );
+        }
+
+        Future<void> insertThread(
+          String path,
+          String id,
+          DateTime date, {
+          bool flagged = true,
+          String accountId = 'acc-1',
+        }) {
+          return r.db.into(r.db.threads).insert(
+                ThreadsCompanion.insert(
+                  id: id,
+                  accountId: accountId,
+                  mailboxPath: path,
+                  latestDate: date,
+                  isFlagged: Value(flagged),
+                  latestEmailId: '$id-$path',
+                ),
+              );
+        }
+
+        await insertThread('INBOX', 't-inbox', DateTime(2024, 3));
+        await insertThread('Work', 't-work', DateTime(2024, 5));
+        // The same conversation under a second label: listed once.
+        await insertThread('INBOX', 't-both', DateTime(2024, 4));
+        await insertThread('Work', 't-both', DateTime(2024, 4));
+        await insertThread(
+          'INBOX',
+          't-plain',
+          DateTime(2024, 6),
+          flagged: false,
+        );
+        await insertThread('[Gmail]/Trash', 't-trash', DateTime(2024, 7));
+        await insertThread('[Gmail]/Spam', 't-spam', DateTime(2024, 7));
+        await insertThread('[Gmail]/All Mail', 't-all', DateTime(2024, 7));
+        await insertThread('[Gmail]/Starred', 't-old', DateTime(2024, 7));
+        // A folder the account no longer lists.
+        await insertThread('Gone', 't-gone', DateTime(2024, 7));
+
+        final threads = await r.emails.observeStarredThreads('acc-1').first;
+        expect(
+          threads.map((t) => (t.threadId, t.mailboxPath)).toList(),
+          [
+            ('t-work', 'Work'),
+            ('t-both', 'INBOX'),
+            ('t-inbox', 'INBOX'),
+          ],
+        );
+
+        final page =
+            await r.emails.observeStarredThreads('acc-1', limit: 2).first;
+        expect(
+          page.map((t) => t.threadId).toList(),
+          ['t-work', 't-both'],
+          reason: 'the limit counts conversations, not folder rows',
+        );
+      },
+    );
+
     group('sweepOrphanThreads (#523)', () {
       // Seeds one real email in `Done` plus [orphanCount] thread rows whose ids
       // are not backed by that email — the "18 threads, 1 email" shape from

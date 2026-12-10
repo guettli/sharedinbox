@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:sharedinbox/core/models/email.dart';
+import 'package:sharedinbox/core/models/mailbox.dart' show isLocalStarredView;
 import 'package:sharedinbox/core/repositories/app_log_repository.dart';
 import 'package:sharedinbox/core/sync/message_debug_service.dart';
 import 'package:sharedinbox/core/utils/format_utils.dart';
@@ -166,6 +167,7 @@ class EmailThreadList extends ConsumerStatefulWidget {
     this.pageSize = 50,
     this.showAccountLabel = false,
     this.showLocationLabel = false,
+    this.showFolderLabel = false,
     this.accountNames = const {},
     this.onTap,
     this.onFolderTap,
@@ -212,6 +214,11 @@ class EmailThreadList extends ConsumerStatefulWidget {
   /// mailboxes render as their human-readable hierarchical path — never as the
   /// opaque server id (#288).
   final bool showLocationLabel;
+
+  /// Show just the folder part of [showLocationLabel] (no account), for a
+  /// list of one account's mail from several folders: the Starred view
+  /// (`isLocalStarredView`).
+  final bool showFolderLabel;
 
   /// Optional tap handler. When null, the default navigates to the email or
   /// thread detail route based on `messageCount`.
@@ -377,7 +384,7 @@ class _EmailThreadListState extends ConsumerState<EmailThreadList> {
         : widget.showAccountLabel
             ? accountName
             : null;
-    final folderLabel = widget.showLocationLabel
+    final folderLabel = widget.showLocationLabel || widget.showFolderLabel
         ? _displayFolder(t.accountId, t.mailboxPath)
         : null;
     final onFolderTap = widget.showLocationLabel && widget.onFolderTap != null
@@ -549,7 +556,9 @@ class _EmailThreadListState extends ConsumerState<EmailThreadList> {
         .observeMailboxes(accountId)
         .first;
     return [
-      for (final m in mailboxes.where((m) => m.path != currentPath))
+      for (final m in mailboxes.where(
+        (m) => m.path != currentPath && !isLocalStarredView(m),
+      ))
         ActionNode(
           icon: Icons.folder_outlined,
           label: m.name,

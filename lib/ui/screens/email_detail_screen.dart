@@ -15,6 +15,7 @@ import 'package:sharedinbox/core/filter/similar_filter.dart';
 import 'package:sharedinbox/core/models/email.dart';
 import 'package:sharedinbox/core/models/entry.dart';
 import 'package:sharedinbox/core/models/linked_note.dart';
+import 'package:sharedinbox/core/models/mailbox.dart' show isLocalStarredView;
 import 'package:sharedinbox/core/models/undo_action.dart';
 import 'package:sharedinbox/core/models/user_preferences.dart';
 import 'package:sharedinbox/core/platform/raw_email_downloader.dart';
@@ -2247,8 +2248,11 @@ class _EmailDetailScreenState extends ConsumerState<EmailDetailScreen> {
         await mailboxRepo.observeMailboxes(header.accountId).first;
 
     // Remove the current mailbox from the list.
-    final destinations =
-        mailboxes.where((m) => m.path != header.mailboxPath).toList();
+    // Not Starred (`isLocalStarredView`): not synced, the mail would
+    // vanish from its folder here.
+    final destinations = mailboxes
+        .where((m) => m.path != header.mailboxPath && !isLocalStarredView(m))
+        .toList();
 
     if (!context.mounted) return;
 

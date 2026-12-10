@@ -195,6 +195,41 @@ void main() {
     await expectConsistent();
   });
 
+  test(
+      'the cached mail of the Starred folder is swept, once; other folders '
+      'keep theirs', () async {
+    await db.into(db.mailboxes).insert(
+          MailboxesCompanion.insert(
+            id: '${_account.id}:[Gmail]/Starred',
+            accountId: _account.id,
+            path: '[Gmail]/Starred',
+            name: 'Starred',
+            role: const Value('flagged'),
+          ),
+        );
+    await storeRow('starred@test', folder: '[Gmail]/Starred', uid: 3);
+    List<Object?> starredSweeps() => [
+          for (final r in logs.inserts)
+            if (r['event'] == 'sync.starred_folder_swept') r,
+        ];
+
+    await emails.sweepStarredFolderRows(_account.id);
+
+    expect(await rowsOf('starred@test'), isEmpty);
+    expect(await rowsOf('a@test'), hasLength(1), reason: 'INBOX is kept');
+    expect(starredSweeps(), hasLength(1));
+    await expectConsistent();
+
+    await emails.sweepStarredFolderRows(_account.id);
+    expect(starredSweeps(), hasLength(1), reason: 'nothing left to sweep');
+
+    // A direct sync of the folder (refresh, force resync) downloads nothing;
+    // the fake server does not even have it.
+    final r = await emails.syncEmails(_account.id, '[Gmail]/Starred');
+    expect(r.fetched, 0);
+    expect(await rowsOf('starred@test'), isEmpty);
+  });
+
   test('with no folder known from the server, nothing outside is swept',
       () async {
     await storeRow('orphan@test', folder: 'Removed', uid: 7);

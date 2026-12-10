@@ -144,6 +144,20 @@ class MockEmailRepository extends _i1.Mock implements _i3.EmailRepository {
       ) as _i4.Stream<List<_i2.EmailThread>>);
 
   @override
+  _i4.Stream<List<_i2.EmailThread>> observeStarredThreads(
+    String? accountId, {
+    int? limit = 50,
+  }) =>
+      (super.noSuchMethod(
+        Invocation.method(
+          #observeStarredThreads,
+          [accountId],
+          {#limit: limit},
+        ),
+        returnValue: _i4.Stream<List<_i2.EmailThread>>.empty(),
+      ) as _i4.Stream<List<_i2.EmailThread>>);
+
+  @override
   _i4.Stream<List<_i2.Email>> observeEmailsInThread(
     String? accountId,
     String? mailboxPath,
@@ -867,6 +881,17 @@ class MockEmailRepository extends _i1.Mock implements _i3.EmailRepository {
       (super.noSuchMethod(
         Invocation.method(
           #sweepRowsOutsideFolders,
+          [accountId],
+        ),
+        returnValue: _i4.Future<void>.value(),
+        returnValueForMissingStub: _i4.Future<void>.value(),
+      ) as _i4.Future<void>);
+
+  @override
+  _i4.Future<void> sweepStarredFolderRows(String? accountId) =>
+      (super.noSuchMethod(
+        Invocation.method(
+          #sweepStarredFolderRows,
           [accountId],
         ),
         returnValue: _i4.Future<void>.value(),

@@ -976,7 +976,13 @@ class MailboxRepositoryImpl implements MailboxRepository {
       final jmapId = m['id'] as String;
       if (deletedSince.contains(jmapId)) continue;
       final name = m['name'] as String? ?? jmapId;
-      final role = m['role'] as String? ?? _fallbackJmapRole(name);
+      // A JMAP "flagged" mailbox stays an ordinary synced folder: JMAP
+      // keeps one row per email, recorded in one of its mailboxes, so not
+      // syncing that one could hide mail of the others. Only IMAP's
+      // \Flagged folder is the local Starred view (`isLocalStarredView`).
+      final serverRole = m['role'] as String?;
+      final role = (serverRole == 'flagged' ? null : serverRole) ??
+          _fallbackJmapRole(name);
       if (m['totalEmails'] is! int || m['unreadEmails'] is! int) {
         // The server omitted the count properties; we fall back to 0 but log it
         // so a folder that shows no real count is discoverable (#498).
@@ -1159,6 +1165,12 @@ class MailboxRepositoryImpl implements MailboxRepository {
     // automatic sync and avoid downloading everything twice (#691).
     if (mb.hasFlag(imap.MailboxFlag.all)) {
       return 'all';
+    }
+    // Gmail's "Starred" (and Dovecot's virtual "Flagged") carries the RFC
+    // 6154 \Flagged special-use flag: a copy of every starred message. Not
+    // synced; the app lists the starred mail of the other folders instead.
+    if (mb.hasFlag(imap.MailboxFlag.flagged)) {
+      return 'flagged';
     }
 
     // Name-based fallback for servers that do not support special-use flags

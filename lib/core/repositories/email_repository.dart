@@ -39,6 +39,17 @@ abstract class EmailRepository {
   /// message date descending. Inbox mailboxes are identified by role = 'inbox'.
   Stream<List<EmailThread>> observeAllInboxThreads({int limit = 50});
 
+  /// The starred threads of [accountId] across its folders, in the order of
+  /// [observeThreads]: what the server's "Starred" folder holds, read from
+  /// the local database instead of syncing that folder
+  /// (`isLocalStarredView`). Leaves out Trash, Junk and the folders that
+  /// only duplicate others (as Gmail's Starred does), and lists a
+  /// conversation found in several folders once.
+  Stream<List<EmailThread>> observeStarredThreads(
+    String accountId, {
+    int limit = 50,
+  });
+
   /// Returns all emails belonging to [threadId] in [mailboxPath].
   Stream<List<Email>> observeEmailsInThread(
     String accountId,
@@ -324,6 +335,12 @@ abstract class EmailRepository {
   /// no longer has, which no folder's refetch reaches (a mail with a queued
   /// change stays until the change settles).
   Future<void> sweepRowsOutsideFolders(String accountId);
+
+  /// Removes the cached mail of [accountId]'s Starred folders (role
+  /// `flagged`), which are not synced (`isDuplicateOfOtherFolders`): the
+  /// copies an older version stored there would only go stale. A mail with
+  /// a queued change stays until the change settles.
+  Future<void> sweepStarredFolderRows(String accountId);
 
   /// Like [clearForResync] but scoped to a single mailbox: resets that
   /// mailbox's checkpoint so its next sync refetches and sweeps it.
