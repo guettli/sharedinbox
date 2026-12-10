@@ -277,6 +277,14 @@ Future<void> closeImapClient(
 }) async {
   try {
     if (logout && client.isConnected) {
+      // The server closes the connection after answering LOGOUT. Unless
+      // told that close is expected, enough_mail takes it for a lost
+      // connection: it logs "onConnectionError: onDone not expected" (in
+      // the protocol log of every sync) and fires an
+      // ImapConnectionLostEvent for a deliberate logout. A server that
+      // drops the connection without answering LOGOUT then costs the
+      // [timeout] below instead of failing at once.
+      client.isSocketClosingExpected = true;
       await client.logout().timeout(timeout);
       return;
     }
