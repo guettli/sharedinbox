@@ -480,49 +480,49 @@ extension _Sync on EmailRepositoryImpl {
       );
       return;
     }
-    final read = await _state.beginRead(accountId);
-    final ids = [
-      for (final r in await _db.customSelect(
-        'SELECT id FROM emails WHERE account_id = ?1 AND is_local = 0 '
-        'AND srv_gone = 0 AND srv_mailbox_path NOT IN '
-        '(SELECT path FROM mailboxes WHERE account_id = ?1)',
-        variables: [Variable.withString(accountId)],
-        readsFrom: {_db.emails, _db.mailboxes},
-      ).get())
-        r.read<String>('id'),
-    ];
-    if (ids.isEmpty) return;
-    final rows =
-        await (_db.select(_db.emails)..where((t) => t.id.isIn(ids))).get();
-    final marked = await read.markGone(ids);
-    await _settleGoneRows(accountId, rows, marked);
     _logSwept(
       accountId,
       null,
-      [
-        for (final row in rows)
-          if (marked.contains(row.id)) row,
-      ],
+      await _markGoneByServerFolder(
+        accountId,
+        'NOT IN (SELECT path FROM mailboxes WHERE account_id = ?1)',
+      ),
     );
   }
 
-  Future<void> _sweepStarredFolderRows(String accountId) async {
+  /// Marks gone, and settles under the clean-up rule, the cached server
+  /// rows of [accountId] whose server folder matches [folderCondition] (SQL
+  /// after `srv_mailbox_path`, `?1` the account). Returns the rows marked.
+  Future<List<Email>> _markGoneByServerFolder(
+    String accountId,
+    String folderCondition,
+  ) async {
     final read = await _state.beginRead(accountId);
     final ids = [
       for (final r in await _db.customSelect(
         'SELECT id FROM emails WHERE account_id = ?1 AND is_local = 0 '
-        'AND srv_gone = 0 AND srv_mailbox_path IN '
-        "(SELECT path FROM mailboxes WHERE account_id = ?1 AND role = 'flagged')",
+        'AND srv_gone = 0 AND srv_mailbox_path $folderCondition',
         variables: [Variable.withString(accountId)],
         readsFrom: {_db.emails, _db.mailboxes},
       ).get())
         r.read<String>('id'),
     ];
-    if (ids.isEmpty) return;
+    if (ids.isEmpty) return const [];
     final rows =
         await (_db.select(_db.emails)..where((t) => t.id.isIn(ids))).get();
     final marked = await read.markGone(ids);
     await _settleGoneRows(accountId, rows, marked);
+    return [
+      for (final row in rows)
+        if (marked.contains(row.id)) row,
+    ];
+  }
+
+  Future<void> _sweepStarredFolderRows(String accountId) async {
+    final marked = await _markGoneByServerFolder(
+      accountId,
+      "IN (SELECT path FROM mailboxes WHERE account_id = ?1 AND role = 'flagged')",
+    );
     if (marked.isEmpty) return;
     unawaited(
       _appLogger?.info(
@@ -532,7 +532,7 @@ extension _Sync on EmailRepositoryImpl {
             'other folders',
         accountId: accountId,
         data: {
-          'emailIds': [for (final id in marked.take(100)) id],
+          'emailIds': [for (final row in marked.take(100)) row.id],
         },
       ),
     );
