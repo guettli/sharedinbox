@@ -590,6 +590,12 @@ func (m *Ci) duplicationSrc() *dagger.Directory {
 			"**/*.freezed.dart",
 			"**/*.mocks.dart",
 			"**/*.pb.dart",
+			// The generated Dagger SDK (ci/.gitignore) exists only in a
+			// local checkout after `dagger develop`. --source=. uploads it,
+			// so without this a local check-fast would flag its repetitive
+			// code as new clones that CI never sees.
+			"ci/internal/",
+			"ci/dagger.gen.go",
 		},
 	})
 }
@@ -769,7 +775,9 @@ func (m *Ci) AnalyzeFix() *dagger.Directory {
 		Directory("/src")
 }
 
-// CheckFast runs fast checks (hygiene, layers, format, analyze, mocks, coverage) in parallel.
+// CheckFast runs fast checks (hygiene, layers, format, analyze, mocks,
+// duplication, coverage) in parallel. Duplication runs here too, not only in
+// Check, so a new copied block fails at commit time instead of in CI.
 //
 // 30 minutes, not 15: Coverage alone takes 5-14 min on the shared tc engine,
 // and after an engine cache wipe the 15-min deadline killed three seats'
@@ -804,6 +812,10 @@ func (m *Ci) CheckFast(ctx context.Context) (string, error) {
 		return err
 	})
 	eg.Go(func() error {
+		_, err := m.Duplication(ctx)
+		return err
+	})
+	eg.Go(func() error {
 		_, err := m.Coverage(ctx)
 		return err
 	})
@@ -833,7 +845,7 @@ func (m *Ci) CheckGenerated(ctx context.Context) (string, error) {
 			`stale=$(find /committed -name '*.mocks.dart' | ` +
 				`while IFS= read -r f; do rel="${f#/committed/}"; diff -q "$f" "/generated/$rel" >/dev/null 2>&1 || echo "$rel"; done); ` +
 				`if [ -n "$stale" ]; then ` +
-				`echo "ERROR: Generated files are out of date — run: dart run build_runner build"; echo "$stale"; ` +
+				`echo "ERROR: Generated files are out of date — run: task codegen"; echo "$stale"; ` +
 				`echo "(An untracked local copy counts too: see git ls-files --others '*.mocks.dart'.)"; exit 1; ` +
 				`else echo "Generated files are up to date."; fi`}).
 		Stdout(ctx)
