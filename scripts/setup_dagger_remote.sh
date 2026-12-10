@@ -64,7 +64,6 @@ export_secret "ANDROID_KEYSTORE_BASE64"
 export_secret "ANDROID_KEYSTORE_PASSWORD"
 export_secret "FIREBASE_TEST_LAB_SERVICE_ACCOUNT_KEY"
 export_secret "GITHUB_TOKEN"
-export_secret "AGENTLOOP_OTEL_TOKEN"
 
 # The Dagger remote engine lives on a private network reachable only from the
 # self-hosted sharedinbox-arc runners. There is deliberately no github-hosted
