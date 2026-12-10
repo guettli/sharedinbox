@@ -428,10 +428,9 @@ tasks:
             fi
           done
         }
-        # OTEL export is controlled entirely by the caller's environment: run
-        # nothing extra here. Locally OTEL_EXPORTER_OTLP_* is unset, so Dagger
-        # exports nowhere; on pushes to main, CI sets it to the agentloop
-        # collector (see .github/workflows/ci.yml). No local receiver.
+        # No OTEL export: OTEL_EXPORTER_OTLP_* is unset locally and in CI, so
+        # Dagger exports nowhere. CI trace export was dropped when traces were
+        # disabled fleet-wide.
         retry_dagger dagger call --progress=plain -q -m ci --source=. check
         RC=$?
         rm -f "$DAGGER_OUT" "$RC_FILE"

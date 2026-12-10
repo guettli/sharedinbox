@@ -66,9 +66,6 @@ jobs:
         id: firebase-test
         env:
           DAGGER_NO_NAG: "1"
-          OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector.agentloop.svc.cluster.local:4318
-          OTEL_EXPORTER_OTLP_HEADERS: Authorization=Bearer ${{ env.AGENTLOOP_OTEL_TOKEN }}
-          OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
         run: task test-android-firebase
 
       # Only file an issue when the Robo crawl itself failed. A failure in an

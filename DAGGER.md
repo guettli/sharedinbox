@@ -155,17 +155,12 @@ The secrets carried in `secrets.enc.yaml` include the SSH deploy credentials
 (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`), the Play Store service
 account (`PLAY_STORE_CONFIG_JSON`), the Firebase Test Lab service account
 (`FIREBASE_TEST_LAB_SERVICE_ACCOUNT_KEY`), and the tokens used by the pipeline
-(`GITHUB_TOKEN`, `AGENTLOOP_OTEL_TOKEN`).
+(`GITHUB_TOKEN`; `AGENTLOOP_OTEL_TOKEN` is still stored but unused).
 
-On **pushes to `main`** the `Full Project Check` job exports Dagger's OTEL
-traces to the persistent agentloop collector
-(`otel-collector.agentloop.svc.cluster.local:4318`, authed with
-`AGENTLOOP_OTEL_TOKEN`), tagged `service.name=sharedinbox-ci` with
-`git.sha` / `git.ref` / `ci.run_id` / `ci.run_attempt`, so CI wall-time can be
-compared commit-to-commit (#649). Pull-request runs export nothing. This
-replaced the old local `ci/otel-receiver.py`, which wrote a per-run
-`build/task-check-timings.json` artifact — timing now lives in the collector,
-for main only.
+CI does not export Dagger's OTEL traces anywhere. It used to send them to the
+agentloop collector (authed with `AGENTLOOP_OTEL_TOKEN`, #649), but traces were
+disabled fleet-wide; `AGENTLOOP_OTEL_TOKEN` is no longer exported by
+`scripts/setup_dagger_remote.sh` and is unused.
 
 Inside the Dagger module all sensitive credentials are passed as `dagger.Secret`
 (never as plain strings), so values never appear in Dagger logs or get cached in
