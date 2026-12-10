@@ -42,6 +42,11 @@ bool _isTransientConnectError(Object e) =>
     e is SocketException ||
     (e is TimeoutException && e is! _GreetingTimeoutException);
 
+/// True when [e] is a missing server greeting: the server accepted the
+/// connection and stayed silent for the whole bound. A retry will not
+/// change that, it only multiplies the wait.
+bool isImapGreetingTimeout(Object e) => e is _GreetingTimeoutException;
+
 /// No server greeting within [_imapGreetingTimeout].
 class _GreetingTimeoutException extends TimeoutException {
   _GreetingTimeoutException(String host)
