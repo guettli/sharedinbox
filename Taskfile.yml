@@ -80,7 +80,7 @@ tasks:
       - scripts/silent_on_success.sh fvm flutter pub run build_runner build --delete-conflicting-outputs
 
   codegen:
-    desc: Generate Drift DB code via Dagger (exports generated files back to host)
+    desc: Generate Drift DB code and mockito mocks via Dagger (exports generated files back to host)
     cmds:
       - dagger call --progress=plain -q -m ci --source=. codegen -o .
 
@@ -784,7 +784,7 @@ tasks:
           ${SSH_USER}@${SSH_HOST}:public_html/
 
   check-fast:
-    desc: Pre-commit checks via Dagger (format, analyze, mocks, coverage — no integration or backend)
+    desc: Pre-commit checks via Dagger (format, analyze, layer/hygiene, Go tests, mocks, duplication, coverage — no integration or backend)
     cmds:
       - dagger call --progress=plain -q -m ci --source=. check-fast
 
