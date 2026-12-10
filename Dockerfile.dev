@@ -61,8 +61,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # clickhouse-client and grpcurl are the query CLIs the agent uses to read the
 # production observability stack live (agentloop issue #1132, PR #1276):
-# clickhouse-client speaks the native protocol to otelhouse's ClickHouse (logs +
-# traces) and grpcurl drives Parca's ConnectRPC profile API. VictoriaMetrics
+# clickhouse-client speaks the native protocol to otelhouse's ClickHouse (logs)
+# and grpcurl drives Parca's ConnectRPC profile API. VictoriaMetrics
 # needs no extra client — curl reaches its Prometheus HTTP API. Both are enforced
 # by agentloop's worker preflight (internal/doctor DefaultTools), so a missing
 # one is a loud preflight failure, not a silent ENOENT mid-run. Single static

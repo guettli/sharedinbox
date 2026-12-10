@@ -23,13 +23,10 @@ type checkTiming struct {
 
 // timedCheck runs fn and records its wall-time under (phase, name).
 //
-// Per-check wall-times are the numbers CI could not previously see. GitHub's UI
-// shows only the single opaque "Run Full Check Suite" step, and Dagger's OTEL
-// spans for the actual work are unlabeled ("resume withExec" / "Container.stdout"),
-// so a slow check is invisible in a trace. Recording it here makes the breakdown
-// show up in EVERY run's log — PRs included, which is exactly the cold-cache case
-// the main-only OTEL export (see .github/workflows/ci.yml, issue #649) never
-// measures.
+// Per-check wall-times are otherwise invisible: GitHub's UI shows only the
+// single opaque "Run Full Check Suite" step, and CI exports no Dagger telemetry.
+// Recording them here puts the breakdown in EVERY run's log, PRs (the
+// cold-cache case) included.
 func timedCheck(mu *sync.Mutex, out *[]checkTiming, phase, name string, fn func() error) error {
 	start := time.Now()
 	err := fn()
