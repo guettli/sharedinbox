@@ -24,6 +24,14 @@ class FakeEmailRepositoryBase implements EmailRepository {
   Stream<List<EmailThread>> observeAllInboxThreads({int limit = 50}) =>
       Stream.value([]);
   @override
+  Future<void> sweepStarredFolderRows(String accountId) async {}
+  @override
+  Stream<List<EmailThread>> observeStarredThreads(
+    String a, {
+    int limit = 50,
+  }) =>
+      Stream.value([]);
+  @override
   Stream<List<Email>> observeEmailsInThread(String a, String m, String t) =>
       Stream.value([]);
   @override

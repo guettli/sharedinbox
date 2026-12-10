@@ -271,6 +271,13 @@ class EmailRepositoryImpl implements EmailRepository {
       _observeAllInboxThreads(limit: limit);
 
   @override
+  Stream<List<model.EmailThread>> observeStarredThreads(
+    String accountId, {
+    int limit = 50,
+  }) =>
+      _observeStarredThreads(accountId, limit: limit);
+
+  @override
   Future<model.Email?> getEmail(String emailId) => _getEmail(emailId);
 
   @override
@@ -380,6 +387,10 @@ class EmailRepositoryImpl implements EmailRepository {
   @override
   Future<void> sweepRowsOutsideFolders(String accountId) =>
       _sweepRowsOutsideFolders(accountId);
+
+  @override
+  Future<void> sweepStarredFolderRows(String accountId) =>
+      _sweepStarredFolderRows(accountId);
 
   @override
   Future<void> clearMailboxForResync(

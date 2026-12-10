@@ -82,7 +82,7 @@ Future<Mailbox?> resolveMailboxByRole(
               ),
             ),
             for (final m in mailboxes.where(
-              (m) => m.path != currentMailboxPath,
+              (m) => m.path != currentMailboxPath && !isLocalStarredView(m),
             ))
               ListTile(
                 leading: const Icon(Icons.folder_outlined),
@@ -274,7 +274,11 @@ Future<void> batchMove(
 
     final mailboxes = await mailboxRepo.observeMailboxes(accountId).first;
     if (!context.mounted) return;
-    final destinations = mailboxes.where((m) => m.path != currentPath).toList();
+    // Not Starred: a move there only stars on the server, and the mail
+    // would vanish from its folder here.
+    final destinations = mailboxes
+        .where((m) => m.path != currentPath && !isLocalStarredView(m))
+        .toList();
 
     final chosen = await showModalBottomSheet<String>(
       context: context,

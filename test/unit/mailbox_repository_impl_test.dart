@@ -1591,6 +1591,27 @@ void main() {
           expect(found!.name, 'All Mail');
         },
       );
+
+      test(
+        'a folder carrying the \\Flagged special-use flag gets role "flagged"',
+        () async {
+          final db = openTestDatabase();
+          final accounts = AccountRepositoryImpl(db, MapSecureStorage());
+          final mailboxes = MailboxRepositoryImpl(
+            db,
+            accounts,
+            imapConnect: (_, __, ___) async => _AllMailImapClient(),
+          );
+          await accounts.addAccount(_account, 'pw');
+
+          await mailboxes.syncMailboxes('acc-1');
+
+          // Gmail's Starred is not synced; the app lists starred mail from
+          // the other folders in its place.
+          final found = await mailboxes.findMailboxByRole('acc-1', 'flagged');
+          expect(found?.path, '[Gmail]/Starred');
+        },
+      );
     });
 
     group('rename / delete / move (JMAP)', () {
@@ -2045,8 +2066,9 @@ class _PlainArchiveImapClient extends SnoozeSpyImapClient {
   Future<dynamic> logout() async {}
 }
 
-/// Fake IMAP client that lists Gmail's "All Mail" carrying the RFC 6154 \All
-/// special-use flag (as Gmail advertises it), and logs out cleanly.
+/// Fake IMAP client that lists Gmail's "All Mail" and "Starred" carrying the
+/// RFC 6154 \All and \Flagged special-use flags (as Gmail advertises them),
+/// and logs out cleanly.
 class _AllMailImapClient extends SnoozeSpyImapClient {
   @override
   Future<List<imap.Mailbox>> listMailboxes({
@@ -2062,6 +2084,12 @@ class _AllMailImapClient extends SnoozeSpyImapClient {
           encodedPath: '[Gmail]/All Mail',
           pathSeparator: '/',
           flags: const [imap.MailboxFlag.all],
+        ),
+        imap.Mailbox(
+          encodedName: 'Starred',
+          encodedPath: '[Gmail]/Starred',
+          pathSeparator: '/',
+          flags: const [imap.MailboxFlag.flagged],
         ),
       ];
 

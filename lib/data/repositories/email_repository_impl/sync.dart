@@ -19,6 +19,10 @@ extension _Sync on EmailRepositoryImpl {
     if (folder != null && (folder.isLocal || folder.localHidden)) {
       return model.SyncEmailsResult.zero;
     }
+    // Nor the Starred folder (`isLocalStarredView`): a copy of the starred
+    // mail of the other folders, listed from those instead. A refresh,
+    // force resync or debug resync of it downloads nothing.
+    if (folder?.role == 'flagged') return model.SyncEmailsResult.zero;
     // Nor one of the app's own data folders (#1364): IDLE, push and any
     // direct call included.
     if (await _mailboxState.isAppDataPath(accountId, mailboxPath)) {
@@ -499,6 +503,38 @@ extension _Sync on EmailRepositoryImpl {
         for (final row in rows)
           if (marked.contains(row.id)) row,
       ],
+    );
+  }
+
+  Future<void> _sweepStarredFolderRows(String accountId) async {
+    final read = await _state.beginRead(accountId);
+    final ids = [
+      for (final r in await _db.customSelect(
+        'SELECT id FROM emails WHERE account_id = ?1 AND is_local = 0 '
+        'AND srv_gone = 0 AND srv_mailbox_path IN '
+        "(SELECT path FROM mailboxes WHERE account_id = ?1 AND role = 'flagged')",
+        variables: [Variable.withString(accountId)],
+        readsFrom: {_db.emails, _db.mailboxes},
+      ).get())
+        r.read<String>('id'),
+    ];
+    if (ids.isEmpty) return;
+    final rows =
+        await (_db.select(_db.emails)..where((t) => t.id.isIn(ids))).get();
+    final marked = await read.markGone(ids);
+    await _settleGoneRows(accountId, rows, marked);
+    if (marked.isEmpty) return;
+    unawaited(
+      _appLogger?.info(
+        'sync.starred_folder_swept',
+        '${marked.length} cached mail(s) of the Starred folder removed: the '
+            'folder is no longer synced, starred mail is listed from the '
+            'other folders',
+        accountId: accountId,
+        data: {
+          'emailIds': [for (final id in marked.take(100)) id],
+        },
+      ),
     );
   }
 

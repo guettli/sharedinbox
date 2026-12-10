@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 
 import 'package:sharedinbox/core/models/account.dart';
 import 'package:sharedinbox/core/models/email.dart';
+import 'package:sharedinbox/core/models/mailbox.dart' show isLocalStarredView;
 import 'package:sharedinbox/core/models/user_preferences.dart';
 import 'package:sharedinbox/core/repositories/app_log_repository.dart';
 import 'package:sharedinbox/core/repositories/email_repository.dart';
@@ -156,7 +157,8 @@ class _EmailListScreenState extends ConsumerState<EmailListScreen> {
   /// from the global search screen. Requests [_searchLimit] results.
   Future<List<Email>> _runScopedSearch(String query) {
     final repo = ref.read(emailRepositoryProvider);
-    if (_folderScoped) {
+    // The Starred view holds no mail of its own: search the account.
+    if (_folderScoped && !_isStarredView) {
       return repo.searchEmails(
         widget.accountId,
         widget.mailboxPath,
@@ -355,22 +357,24 @@ class _EmailListScreenState extends ConsumerState<EmailListScreen> {
           onPressed: () =>
               openNewCompose(context, ref, accountId: widget.accountId),
         ),
-        PopupMenuButton<String>(
-          onSelected: (value) async {
-            if (value == 'mark_all_read') {
-              await emailRepo.markAllAsRead(
-                widget.accountId,
-                widget.mailboxPath,
-              );
-            }
-          },
-          itemBuilder: (_) => const [
-            PopupMenuItem(
-              value: 'mark_all_read',
-              child: Text('Mark all as read'),
-            ),
-          ],
-        ),
+        // Not in the Starred view: its mail lives in other folders.
+        if (!isLocalStarredView(mailbox))
+          PopupMenuButton<String>(
+            onSelected: (value) async {
+              if (value == 'mark_all_read') {
+                await emailRepo.markAllAsRead(
+                  widget.accountId,
+                  widget.mailboxPath,
+                );
+              }
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(
+                value: 'mark_all_read',
+                child: Text('Mark all as read'),
+              ),
+            ],
+          ),
       ],
       bottom: PreferredSize(
         preferredSize: const Size.fromHeight(60),
@@ -454,6 +458,7 @@ class _EmailListScreenState extends ConsumerState<EmailListScreen> {
                 // flushOutbox, syncMailboxes, …) so a manual tap also drains
                 // queued offline sends — not just refreshes the current folder.
                 ref.read(syncManagerProvider).syncNow(widget.accountId);
+                if (_isStarredView) return;
                 await emailRepo.syncEmails(
                   widget.accountId,
                   widget.mailboxPath,
@@ -605,21 +610,41 @@ class _EmailListScreenState extends ConsumerState<EmailListScreen> {
     );
   }
 
+  /// Whether this folder is the server's Starred folder, which is not
+  /// synced: its list is the account's starred mail from the local database.
+  bool get _isStarredView => isLocalStarredView(
+        ref
+            .read(
+              mailboxByPathProvider((widget.accountId, widget.mailboxPath)),
+            )
+            .value,
+      );
+
   Widget _buildStreamBody(EmailRepository emailRepo) {
+    final starred = isLocalStarredView(
+      ref
+          .watch(mailboxByPathProvider((widget.accountId, widget.mailboxPath)))
+          .value,
+    );
     return RefreshIndicator(
       onRefresh: () async {
         // Trigger a background sync cycle immediately.
         ref.read(syncManagerProvider).syncNow(widget.accountId);
-        // Also wait for this specific mailbox to sync for immediate feedback.
+        // Also wait for this specific mailbox to sync for immediate feedback
+        // (not Starred: its mail comes from the other folders).
+        if (_isStarredView) return;
         await emailRepo.syncEmails(widget.accountId, widget.mailboxPath);
       },
       child: EmailThreadList(
         controller: _selection,
-        stream: emailRepo.observeThreads(
-          widget.accountId,
-          widget.mailboxPath,
-          limit: _limit,
-        ),
+        stream: starred
+            ? emailRepo.observeStarredThreads(widget.accountId, limit: _limit)
+            : emailRepo.observeThreads(
+                widget.accountId,
+                widget.mailboxPath,
+                limit: _limit,
+              ),
+        showFolderLabel: starred,
         enablePagination: true,
         onLoadMore: () => setState(() => _limit += _pageSize),
       ),

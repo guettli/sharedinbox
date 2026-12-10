@@ -237,6 +237,15 @@ void main() {
       expect(isDuplicateOfOtherFolders(withRole('all')), isTrue);
     });
 
+    test('true for the "flagged" role (Gmail Starred)', () {
+      // A copy of every starred mail; the app lists the starred mail of
+      // the other folders in its place.
+      expect(isDuplicateOfOtherFolders(withRole('flagged')), isTrue);
+      expect(isLocalStarredView(withRole('flagged')), isTrue);
+      expect(isLocalStarredView(withRole('inbox')), isFalse);
+      expect(isLocalStarredView(null), isFalse);
+    });
+
     test('false for ordinary folders and other roles', () {
       expect(isDuplicateOfOtherFolders(withRole(null)), isFalse);
       expect(isDuplicateOfOtherFolders(withRole('inbox')), isFalse);

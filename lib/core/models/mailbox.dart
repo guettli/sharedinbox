@@ -136,11 +136,19 @@ String resolveMailboxDisplayPath(List<Mailbox> mailboxes, String rawPath) {
 }
 
 /// True for folders whose contents duplicate other folders, so syncing them
-/// would download every message a second time. Currently Gmail's "All Mail"
-/// (RFC 6154 `\All` special-use / RFC 8621 `all` role), which holds a copy of
-/// every message in every other folder. Such folders are excluded from
-/// automatic email sync (#691).
-bool isDuplicateOfOtherFolders(Mailbox mailbox) => mailbox.role == 'all';
+/// would download every message a second time: Gmail's "All Mail" (RFC 6154
+/// `\All` special-use / RFC 8621 `all` role), which holds a copy of every
+/// message in every other folder (#691), and "Starred" (`\Flagged` /
+/// `flagged` role), which holds a copy of every starred one. Such folders
+/// are excluded from automatic email sync.
+bool isDuplicateOfOtherFolders(Mailbox mailbox) =>
+    mailbox.role == 'all' || mailbox.role == 'flagged';
+
+/// True for the server's "Starred" folder (RFC 6154 `\Flagged` special-use /
+/// RFC 8621 `flagged` role). It is not synced ([isDuplicateOfOtherFolders]);
+/// the app shows the starred mail of the account's other folders from the
+/// local database in its place, as the server does.
+bool isLocalStarredView(Mailbox? mailbox) => mailbox?.role == 'flagged';
 
 /// True for the folders the app keeps its own data in (ENCRYPTED-OBJECTS.md
 /// §3): they show nowhere and their mail is never synced (#1364). The flag
