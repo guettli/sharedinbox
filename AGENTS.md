@@ -121,7 +121,7 @@ the hood. The commands you need:
 
 | Command | What it runs (on the Dagger engine) |
 |---|---|
-| `task check-fast` | Fast subset (format, analyze, layer/hygiene checks) — **run this before finishing** |
+| `task check-fast` | Fast subset (format, analyze, layer/hygiene, Go tests, mocks, duplication, coverage) — **run this before finishing** |
 | `task check` | The full gate (format + analyze + generated + backend tests + integration) — slow; CI runs it for you (see note) |
 | `task analyze` | `dart analyze --fatal-infos` |
 | `task test-backend` | Backend/unit tests |
@@ -134,7 +134,7 @@ Notes:
   `task check` locally means CI will pass.
 - **Don't run the full `task check` just to finish.** It compiles Flutter and
   runs the integration suite on the remote engine and can take longer than an
-  agent run's budget. Run `task check-fast` (format + analyze + layer/hygiene),
+  agent run's budget. Run `task check-fast` (format, analyze, layer/hygiene, Go tests, mocks, duplication, coverage),
   then open the PR: the CI gate runs the full `Full Project Check` on it and,
   if anything fails, feeds the logs back so you can push a fix. Reach for the
   full `task check` locally only when a change plausibly affects the build or
@@ -172,7 +172,7 @@ phone is needed. See [EXPLORATORY-TESTING.md](EXPLORATORY-TESTING.md).
 ## Drift (DB)
 
 - Schema in `lib/data/db/database.dart`.
-- After any schema change run: `dart run build_runner build --delete-conflicting-outputs`
+- After any schema change run: `task codegen`
 - Generated `*.g.dart` (incl. `database.g.dart`) is gitignored and rebuilt by
   codegen (CI does it too) — do not hand-edit it. Only `drift_schemas/` dumps
   are committed.

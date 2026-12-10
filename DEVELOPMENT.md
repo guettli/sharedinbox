@@ -191,7 +191,8 @@ Refer to the [README.md](./README.md#daily-workflow) for common development task
 
 ## Duplication
 
-CI runs a duplicated-code checker on every PR and fails if any clone is found
+CI runs a duplicated-code checker on every PR, and `task check-fast` (so the
+pre-commit hook) runs it too. It fails if any clone is found
 that is not already in `duplication-baseline.json`. The goal is to ratchet
 duplication downward: refactors that remove baselined clones are welcome, but
 new duplicates need a good reason.
