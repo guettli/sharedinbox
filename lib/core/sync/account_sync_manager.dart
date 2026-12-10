@@ -22,7 +22,12 @@ import 'package:sharedinbox/core/repositories/sync_log_repository.dart';
 import 'package:sharedinbox/core/services/app_logger.dart';
 import 'package:sharedinbox/core/utils/logger.dart';
 import 'package:sharedinbox/data/imap/imap_client_factory.dart'
-    show ImapConnectFn, closeImapClient, connectImap, verboseLogKey;
+    show
+        ImapConnectFn,
+        closeImapClient,
+        connectImap,
+        isImapGreetingTimeout,
+        verboseLogKey;
 import 'package:sharedinbox/data/imap/tls_error.dart' show isTlsConfigError;
 
 /// True when [e] means the server never answered in time, as opposed to never
@@ -1958,6 +1963,14 @@ Future<_FolderSyncOutcome> _syncFolders({
   final failures = <_MailboxFailure>[];
   var attempted = 0;
   var cancelled = false;
+  // A folder whose server did not answer in time is tried once more, on a
+  // fresh connection (a failed sync's connection is not reused): one slow
+  // answer (Gmail's Starred in a user's report) should not mark the folder
+  // failed. Once a retry times out too, the server is taken for
+  // unresponsive and the rest of the cycle does not retry, so an outage
+  // costs one extra wait per cycle, not one per folder. The folder's
+  // duration covers both attempts.
+  var retryTimeouts = true;
 
   for (final mailbox in mailboxes) {
     if (!isRunning()) {
@@ -1974,8 +1987,29 @@ Future<_FolderSyncOutcome> _syncFolders({
     if (mailbox.isLocal) continue;
     attempted++;
     final mailboxStart = DateTime.now();
+    Future<SyncEmailsResult> syncWithRetry() async {
+      try {
+        return await syncEmails(accountId, mailbox.path);
+      } catch (e) {
+        // Not a missing greeting: a silent server stays silent.
+        if (!retryTimeouts ||
+            !_isTimeoutError(e) ||
+            isImapGreetingTimeout(e) ||
+            !isRunning()) {
+          rethrow;
+        }
+        log('sync: ${mailbox.displayPath} timed out ($e), trying once more');
+      }
+      try {
+        return await syncEmails(accountId, mailbox.path);
+      } catch (e) {
+        if (_isTimeoutError(e)) retryTimeouts = false;
+        rethrow;
+      }
+    }
+
     try {
-      final r = await syncEmails(accountId, mailbox.path);
+      final r = await syncWithRetry();
       emailResult += r;
       mailboxStats.add(
         MailboxSyncStats(

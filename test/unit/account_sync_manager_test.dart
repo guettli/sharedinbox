@@ -637,6 +637,54 @@ void main() {
       expect(message, contains('Archive'));
     });
 
+    test('a folder that timed out is tried once more', () async {
+      final syncLog = _RecordingSyncLog();
+      final emails = _OneFolderFailsEmailRepository(
+        failingPath: 'Archive',
+        error: imap.ImapException(imap.ImapClient(), 'timeout'),
+        failCount: 1,
+      );
+      final m = AccountSyncManager(
+        _OkAccountRepository(),
+        _ThreeFolderMailboxRepository(),
+        emails,
+        syncLog: syncLog,
+      );
+      m.start();
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      m.dispose();
+
+      expect(emails.attempted.take(4), ['INBOX', 'Archive', 'Archive', 'Sent']);
+      expect(
+        syncLog.calls.where((c) => c[#success] == false),
+        isEmpty,
+        reason: 'the retry succeeded',
+      );
+    });
+
+    test('after a retry timed out too, the cycle retries no more', () async {
+      final emails = _OneFolderFailsEmailRepository(
+        failingPath: null,
+        error: TimeoutException('server too slow'),
+      );
+      final m = AccountSyncManager(
+        _OkAccountRepository(),
+        _ThreeFolderMailboxRepository(),
+        emails,
+        syncLog: _RecordingSyncLog(),
+      );
+      m.start();
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      m.dispose();
+
+      expect(
+        emails.attempted.take(4),
+        ['INBOX', 'INBOX', 'Archive', 'Sent'],
+        reason: 'an unresponsive server costs one extra wait, not one per '
+            'folder',
+      );
+    });
+
     test('never mail-syncs an app data folder (#1364)', () async {
       final emails = _OneFolderFailsEmailRepository(failingPath: 'none');
       final m = AccountSyncManager(
@@ -1043,7 +1091,12 @@ class _OneFolderFailsEmailRepository extends FakeEmailRepositoryBase {
     this.error,
     this.alsoFailingPath,
     this.alsoError,
+    this.failCount,
   });
+
+  /// How many times [failingPath] fails before it succeeds; null: always.
+  final int? failCount;
+  int _failed = 0;
 
   final String? failingPath;
   final Object? error;
@@ -1063,7 +1116,9 @@ class _OneFolderFailsEmailRepository extends FakeEmailRepositoryBase {
     if (mailbox == alsoFailingPath) {
       throw alsoError ?? Exception('folder $mailbox is broken');
     }
-    if (failingPath == null || mailbox == failingPath) {
+    if ((failingPath == null || mailbox == failingPath) &&
+        (failCount == null || _failed < failCount!)) {
+      _failed++;
       throw error ?? Exception('folder $mailbox is broken');
     }
     return SyncEmailsResult(
