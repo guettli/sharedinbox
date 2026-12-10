@@ -34,9 +34,12 @@ class _ClosingSpyImapClient extends FakeImapClient {
   @override
   bool get isConnected => connected;
 
+  bool closeExpectedAtLogout = false;
+
   @override
   Future<dynamic> logout() async {
     logouts++;
+    closeExpectedAtLogout = isSocketClosingExpected;
     if (logoutHangs) return Completer<void>().future;
     final error = logoutError;
     if (error != null) throw error;
@@ -58,6 +61,11 @@ void main() {
 
     expect(client.logouts, 1);
     expect(client.disconnects, 0);
+    expect(
+      client.closeExpectedAtLogout,
+      isTrue,
+      reason: 'the server closing after LOGOUT is no lost connection',
+    );
   });
 
   test('a lost connection is dropped without LOGOUT', () async {
