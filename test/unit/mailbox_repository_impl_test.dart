@@ -1569,6 +1569,254 @@ void main() {
       );
     });
 
+    group('syncMailboxes: a role by flag beats a role by name', () {
+      test(
+        'IMAP: a plain "Sent" next to a flagged "Sent Items" is no Sent '
+        'folder, also when the cache had it as one',
+        () async {
+          final db = openTestDatabase();
+          final accounts = AccountRepositoryImpl(db, MapSecureStorage());
+          final mailboxes = MailboxRepositoryImpl(
+            db,
+            accounts,
+            imapConnect: (_, __, ___) async => _TwoSentImapClient(),
+          );
+          await accounts.addAccount(_account, 'pw');
+          // An older app version guessed "sent" from the name.
+          await db.into(db.mailboxes).insert(
+                MailboxesCompanion.insert(
+                  id: 'acc-1:Sent',
+                  accountId: 'acc-1',
+                  path: 'Sent',
+                  name: 'Sent',
+                  role: const Value('sent'),
+                ),
+              );
+
+          await mailboxes.syncMailboxes('acc-1');
+
+          final rows = await db.select(db.mailboxes).get();
+          final roleOf = {for (final r in rows) r.path: r.role};
+          expect(roleOf['Sent Items'], 'sent');
+          expect(roleOf['Sent'], isNull);
+          // No flag claims junk: the name still gives it.
+          expect(roleOf['Spam'], 'junk');
+          final found = await mailboxes.findMailboxByRole('acc-1', 'sent');
+          expect(found?.path, 'Sent Items');
+        },
+      );
+
+      test(
+        'JMAP full sync: a plain "Sent" next to the server\'s Sent role '
+        'gets no role',
+        () async {
+          final r = _makeRepos(
+            httpClient: _mockJmap(
+              apiResponses: [
+                _mailboxGetResponse(
+                  state: 'st1',
+                  list: [
+                    {
+                      'id': 'mbx-plain',
+                      'name': 'Sent',
+                      'unreadEmails': 0,
+                      'totalEmails': 298,
+                    },
+                    {
+                      'id': 'mbx-sent',
+                      'name': 'Sent Items',
+                      'role': 'sent',
+                      'unreadEmails': 0,
+                      'totalEmails': 199,
+                    },
+                  ],
+                ),
+              ],
+            ),
+          );
+          await r.accounts.addAccount(_jmapAccount, 'pw');
+
+          await r.mailboxes.syncMailboxes('jmap-1');
+
+          final rows = await r.db.select(r.db.mailboxes).get();
+          final roleOf = {for (final m in rows) m.path: m.role};
+          expect(roleOf['mbx-sent'], 'sent');
+          expect(roleOf['mbx-plain'], isNull);
+        },
+      );
+
+      test(
+        'JMAP incremental sync: the server\'s Sent role takes the role off '
+        'a cached plain "Sent", and a batch with only the plain one does '
+        'not give it back',
+        () async {
+          final r = _makeRepos(
+            httpClient: _mockJmap(
+              apiResponses: [
+                _mailboxChangesResponse(
+                  oldState: 'st1',
+                  newState: 'st2',
+                  created: [],
+                  updated: ['mbx-sent'],
+                  destroyed: [],
+                ),
+                _mailboxGetResponse(
+                  state: 'st2',
+                  list: [
+                    {
+                      'id': 'mbx-sent',
+                      'name': 'Sent Items',
+                      'role': 'sent',
+                      'unreadEmails': 0,
+                      'totalEmails': 200,
+                    },
+                  ],
+                ),
+                _mailboxChangesResponse(
+                  oldState: 'st2',
+                  newState: 'st3',
+                  created: [],
+                  updated: ['mbx-plain'],
+                  destroyed: [],
+                ),
+                _mailboxGetResponse(
+                  state: 'st3',
+                  list: [
+                    {
+                      'id': 'mbx-plain',
+                      'name': 'Sent',
+                      'unreadEmails': 0,
+                      'totalEmails': 299,
+                    },
+                  ],
+                ),
+              ],
+            ),
+          );
+          await r.accounts.addAccount(_jmapAccount, 'pw');
+          for (final (id, name) in [
+            ('mbx-plain', 'Sent'),
+            ('mbx-sent', 'Sent Items'),
+          ]) {
+            await r.db.into(r.db.mailboxes).insert(
+                  MailboxesCompanion.insert(
+                    id: 'jmap-1:$id',
+                    accountId: 'jmap-1',
+                    path: id,
+                    name: name,
+                    role: const Value('sent'),
+                  ),
+                );
+          }
+          await r.db.into(r.db.syncStates).insertOnConflictUpdate(
+                SyncStatesCompanion.insert(
+                  accountId: 'jmap-1',
+                  resourceType: 'Mailbox',
+                  state: 'st1',
+                  syncedAt: DateTime.now(),
+                ),
+              );
+
+          Future<Map<String, String?>> roles() async => {
+                for (final m in await r.db.select(r.db.mailboxes).get())
+                  m.path: m.role,
+              };
+
+          await r.mailboxes.syncMailboxes('jmap-1');
+          expect(await roles(), {'mbx-sent': 'sent', 'mbx-plain': null});
+
+          await r.mailboxes.syncMailboxes('jmap-1');
+          expect(await roles(), {'mbx-sent': 'sent', 'mbx-plain': null});
+        },
+      );
+    });
+
+    group('syncMailboxes JMAP: a name guess is not blocked by', () {
+      test('a stand-in folder with that role the listing adopts', () async {
+        final r = _makeRepos(
+          httpClient: _mockJmap(
+            apiResponses: [
+              _mailboxGetResponse(
+                state: 'st1',
+                list: [
+                  {
+                    'id': 'mbx-arch',
+                    'name': 'Archive',
+                    'unreadEmails': 0,
+                    'totalEmails': 1,
+                  },
+                ],
+              ),
+            ],
+          ),
+        );
+        await r.accounts.addAccount(_jmapAccount, 'pw');
+        // A move into the counterpart's (role-less on the server) Archive
+        // made a stand-in here before the listing.
+        await MailboxStateWriter(r.db).ensureCounterpartFolder(
+          accountId: 'jmap-1',
+          name: 'Archive',
+          role: 'archive',
+          primarySeq: 1,
+        );
+
+        await r.mailboxes.syncMailboxes('jmap-1');
+
+        final found = await r.mailboxes.findMailboxByRole('jmap-1', 'archive');
+        expect(found?.path, 'mbx-arch');
+      });
+
+      test('a destroyed folder its replacement in the batch stands for',
+          () async {
+        final r = _makeRepos(
+          httpClient: _mockJmap(
+            apiResponses: [
+              _mailboxChangesResponse(
+                oldState: 'st1',
+                newState: 'st2',
+                created: ['mbx-new'],
+                destroyed: ['mbx-old'],
+              ),
+              _mailboxGetResponse(
+                state: 'st2',
+                list: [
+                  {
+                    'id': 'mbx-new',
+                    'name': 'Archive',
+                    'unreadEmails': 0,
+                    'totalEmails': 0,
+                  },
+                ],
+              ),
+            ],
+          ),
+        );
+        await r.accounts.addAccount(_jmapAccount, 'pw');
+        await r.db.into(r.db.mailboxes).insert(
+              MailboxesCompanion.insert(
+                id: 'jmap-1:mbx-old',
+                accountId: 'jmap-1',
+                path: 'mbx-old',
+                name: 'Archive',
+                role: const Value('archive'),
+              ),
+            );
+        await r.db.into(r.db.syncStates).insertOnConflictUpdate(
+              SyncStatesCompanion.insert(
+                accountId: 'jmap-1',
+                resourceType: 'Mailbox',
+                state: 'st1',
+                syncedAt: DateTime.now(),
+              ),
+            );
+
+        await r.mailboxes.syncMailboxes('jmap-1');
+
+        final found = await r.mailboxes.findMailboxByRole('jmap-1', 'archive');
+        expect(found?.path, 'mbx-new');
+      });
+    });
+
     group('syncMailboxes IMAP maps Gmail All Mail to the "all" role', () {
       test(
         'a folder carrying the \\All special-use flag gets role "all"',
@@ -2052,6 +2300,50 @@ class _PlainArchiveImapClient extends SnoozeSpyImapClient {
           encodedPath: 'Archive',
           pathSeparator: '/',
           flags: [], // No \Archive special-use flag
+        ),
+      ];
+
+  @override
+  Future<imap.Mailbox> statusMailbox(
+    imap.Mailbox mailbox,
+    List<imap.StatusFlags> flags,
+  ) async =>
+      mailbox;
+
+  @override
+  Future<dynamic> logout() async {}
+}
+
+/// Fake IMAP client that lists a flagged "Sent Items" next to a plain
+/// "Sent" (left by an older client), and a plain "Spam" that no flag
+/// claims (Stalwart after an app once created its own "Sent").
+class _TwoSentImapClient extends SnoozeSpyImapClient {
+  @override
+  Future<List<imap.Mailbox>> listMailboxes({
+    String path = '""',
+    bool recursive = false,
+    List<String>? mailboxPatterns,
+    List<String>? selectionOptions,
+    List<imap.ReturnOption>? returnOptions,
+  }) async =>
+      [
+        imap.Mailbox(
+          encodedName: 'Sent',
+          encodedPath: 'Sent',
+          pathSeparator: '/',
+          flags: const [],
+        ),
+        imap.Mailbox(
+          encodedName: 'Sent Items',
+          encodedPath: 'Sent Items',
+          pathSeparator: '/',
+          flags: const [imap.MailboxFlag.sent],
+        ),
+        imap.Mailbox(
+          encodedName: 'Spam',
+          encodedPath: 'Spam',
+          pathSeparator: '/',
+          flags: const [],
         ),
       ];
 

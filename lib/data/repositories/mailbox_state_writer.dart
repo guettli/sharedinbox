@@ -1443,6 +1443,26 @@ class MailboxStateWriter {
 
   // ── The server-write gate ──────────────────────────────────────────────
 
+  /// Takes [role] off every folder of [accountId] but the one at [path]:
+  /// the server gives [role] to that folder, so a cached folder holding it
+  /// from a guess by name (a plain "Sent" next to the server's "Sent
+  /// Items") is no second folder of that role. A local folder (a stand-in,
+  /// a create not acked yet) keeps the role it is meant to have.
+  Future<void> clearRoleElsewhere(
+    String accountId,
+    String role,
+    String path,
+  ) =>
+      (_db.update(_db.mailboxes)
+            ..where(
+              (t) =>
+                  t.accountId.equals(accountId) &
+                  t.role.equals(role) &
+                  t.isLocal.equals(false) &
+                  t.path.equals(path).not(),
+            ))
+          .write(const MailboxesCompanion(role: Value(null)));
+
   /// Stores what a mailbox listing that started at read sequence [readSeq]
   /// says about the mailbox at [path]: its [name] (when no later read or
   /// ack wrote it: `srv_seq`), [role], [parentId] (JMAP) and its counts

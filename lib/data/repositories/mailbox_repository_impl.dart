@@ -565,9 +565,13 @@ class MailboxRepositoryImpl implements MailboxRepository {
       // The roles the server's flags or the folder names give: a folder
       // followed to another path keeps its old role only when no listed
       // folder has it that way (a renamed "Archive" next to a new one).
+      final flagRoles = {
+        for (final mb in mailboxes)
+          if (_imapFlagRole(mb) case final role?) role,
+      };
       final listedRoles = {
         for (final mb in mailboxes)
-          if (_imapRole(mb) case final role?) role,
+          if (_imapRole(mb, flagRoles) case final role?) role,
       };
 
       for (final mb in mailboxes) {
@@ -662,9 +666,12 @@ class MailboxRepositoryImpl implements MailboxRepository {
         // existing DB role so that manually-created folders (e.g. a user
         // who just created their Archive folder) keep their role across syncs
         // when the IMAP server does not expose a special-use attribute.
+        // A kept role that another listed folder has by flag is dropped:
+        // the server names that folder, not this one.
         final kept = existingRoles[path];
-        final role = _imapRole(mb) ??
-            (followed.contains(path) && listedRoles.contains(kept)
+        final role = _imapRole(mb, flagRoles) ??
+            ((followed.contains(path) && listedRoles.contains(kept)) ||
+                    flagRoles.contains(kept)
                 ? null
                 : kept);
 
@@ -682,6 +689,9 @@ class MailboxRepositoryImpl implements MailboxRepository {
           readSeq: listSeq,
           mailboxId: mailboxId,
         );
+        if (_imapFlagRole(mb) case final byFlag?) {
+          await _writer.clearRoleElsewhere(account.id, byFlag, path);
+        }
       }
       await _writer.rebuildDisplayPaths(account.id);
       await registerAppDataFolders(
@@ -825,7 +835,12 @@ class MailboxRepositoryImpl implements MailboxRepository {
         accountId,
         toFetch,
       );
-      await _upsertJmapMailboxes(accountId, fetched, readSeq: readSeq);
+      await _upsertJmapMailboxes(
+        accountId,
+        fetched,
+        readSeq: readSeq,
+        destroyed: destroyed.toSet(),
+      );
     }
 
     // Remove destroyed mailboxes (and their cached emails / sync state).
@@ -960,6 +975,7 @@ class MailboxRepositoryImpl implements MailboxRepository {
     String accountId,
     List<dynamic> mailboxes, {
     required int readSeq,
+    Set<String> destroyed = const {},
   }) async {
     // For JMAP, `path` stores the opaque mailbox ID (so Email rows can
     // reference it via mailboxPath) but the UI wants the hierarchical,
@@ -971,8 +987,33 @@ class MailboxRepositoryImpl implements MailboxRepository {
     // A folder deleted (acked) after these were read: a stale answer must
     // not bring it back (SYNC-REDESIGN.md §4.3).
     final deletedSince = await _writer.renamedAwaySince(accountId, readSeq);
-    for (final mb in mailboxes) {
-      final m = mb as Map<String, dynamic>;
+    // Roles the server gives in this batch, and the ones cached folders
+    // outside it have: a role guessed from a name is given only when no
+    // other folder has it, so a plain "Sent" next to the server's "Sent
+    // Items" is no second Sent folder. An incremental batch may hold only
+    // the plain one; the cached rows stand for the rest. Not a local row
+    // (a counterpart's stand-in or a folder whose create is not acked yet
+    // carries the role it is meant to have, and a listed folder may adopt
+    // it), nor one this batch's changes destroy (its replacement may be
+    // in the batch).
+    final batch = [for (final mb in mailboxes) mb as Map<String, dynamic>];
+    final batchIds = {for (final m in batch) m['id'] as String};
+    final serverRoles = {
+      for (final m in batch)
+        if (m['role'] case final String role) role,
+    };
+    final cachedRoles = {
+      for (final r in await (_db.select(
+        _db.mailboxes,
+      )..where((t) => t.accountId.equals(accountId)))
+          .get())
+        if (r.role != null &&
+            !r.isLocal &&
+            !batchIds.contains(r.path) &&
+            !destroyed.contains(r.path))
+          r.role!,
+    };
+    for (final m in batch) {
       final jmapId = m['id'] as String;
       if (deletedSince.contains(jmapId)) continue;
       final name = m['name'] as String? ?? jmapId;
@@ -981,8 +1022,11 @@ class MailboxRepositoryImpl implements MailboxRepository {
       // syncing that one could hide mail of the others. Only IMAP's
       // \Flagged folder is the local Starred view (`isLocalStarredView`).
       final serverRole = m['role'] as String?;
+      final guessed = _fallbackJmapRole(name);
       final role = (serverRole == 'flagged' ? null : serverRole) ??
-          _fallbackJmapRole(name);
+          (serverRoles.contains(guessed) || cachedRoles.contains(guessed)
+              ? null
+              : guessed);
       if (m['totalEmails'] is! int || m['unreadEmails'] is! int) {
         // The server omitted the count properties; we fall back to 0 but log it
         // so a folder that shows no real count is discoverable (#498).
@@ -1007,6 +1051,9 @@ class MailboxRepositoryImpl implements MailboxRepository {
         readSeq: readSeq,
         displayPath: name,
       );
+      if (serverRole != null && serverRole != 'flagged') {
+        await _writer.clearRoleElsewhere(accountId, serverRole, jmapId);
+      }
     }
     // When a parent's name changes, every descendant's displayPath goes
     // stale: the writer recomputes every one that changed.
@@ -1139,8 +1186,22 @@ class MailboxRepositoryImpl implements MailboxRepository {
     );
   }
 
+  /// The role a folder gets from this listing: its special-use flags first,
+  /// then its name, but a name-guessed role only while no listed folder has
+  /// that role by flag ([flagRoles]). A server with a flagged "Sent Items"
+  /// and a plain "Sent" (left by an older client) has one Sent folder, the
+  /// flagged one; guessing "sent" for both let an unordered lookup pick the
+  /// plain one, and Sent copies landed outside the server's Sent folder.
+  static String? _imapRole(imap.Mailbox mb, Set<String> flagRoles) {
+    final byFlag = _imapFlagRole(mb);
+    if (byFlag != null) return byFlag;
+    final byName = _imapNameRole(mb);
+    if (byName == null || flagRoles.contains(byName)) return null;
+    return byName;
+  }
+
   /// Maps enough_mail special-use flags (RFC 6154) to JMAP role strings (RFC 8621).
-  static String? _imapRole(imap.Mailbox mb) {
+  static String? _imapFlagRole(imap.Mailbox mb) {
     if (mb.isInbox) {
       return 'inbox';
     }
@@ -1173,7 +1234,11 @@ class MailboxRepositoryImpl implements MailboxRepository {
       return 'flagged';
     }
 
-    // Name-based fallback for servers that do not support special-use flags
+    return null;
+  }
+
+  /// Name-based fallback for servers that do not support special-use flags.
+  static String? _imapNameRole(imap.Mailbox mb) {
     final name = mb.name.toLowerCase();
     if (name == 'inbox') {
       return 'inbox';
