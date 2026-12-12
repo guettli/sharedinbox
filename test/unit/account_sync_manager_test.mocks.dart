@@ -415,6 +415,51 @@ class MockMailboxRepository extends _i1.Mock implements _i9.MailboxRepository {
       ) as _i6.Future<bool>);
 
   @override
+  _i6.Future<int> mergeMailboxInto(
+    String? accountId,
+    String? fromPath,
+    String? intoPath,
+  ) =>
+      (super.noSuchMethod(
+        Invocation.method(
+          #mergeMailboxInto,
+          [
+            accountId,
+            fromPath,
+            intoPath,
+          ],
+        ),
+        returnValue: _i6.Future<int>.value(0),
+      ) as _i6.Future<int>);
+
+  @override
+  _i6.Stream<DateTime?> watchDuplicateSentPromptAfter(String? accountId) =>
+      (super.noSuchMethod(
+        Invocation.method(
+          #watchDuplicateSentPromptAfter,
+          [accountId],
+        ),
+        returnValue: _i6.Stream<DateTime?>.empty(),
+      ) as _i6.Stream<DateTime?>);
+
+  @override
+  _i6.Future<void> setDuplicateSentPromptAfter(
+    String? accountId,
+    DateTime? at,
+  ) =>
+      (super.noSuchMethod(
+        Invocation.method(
+          #setDuplicateSentPromptAfter,
+          [
+            accountId,
+            at,
+          ],
+        ),
+        returnValue: _i6.Future<void>.value(),
+        returnValueForMissingStub: _i6.Future<void>.value(),
+      ) as _i6.Future<void>);
+
+  @override
   _i6.Stream<Set<({String accountId, String path})>> observeHiddenFolders() =>
       (super.noSuchMethod(
         Invocation.method(

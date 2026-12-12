@@ -14,6 +14,7 @@ import 'package:sharedinbox/core/flashcards/review_upload_scheduler.dart';
 import 'package:sharedinbox/core/import/card_import.dart';
 import 'package:sharedinbox/core/models/account.dart' as model;
 import 'package:sharedinbox/core/models/card.dart';
+import 'package:sharedinbox/core/models/duplicate_sent.dart';
 import 'package:sharedinbox/core/models/email.dart';
 import 'package:sharedinbox/core/models/entry.dart';
 import 'package:sharedinbox/core/models/linked_note.dart';
@@ -174,6 +175,24 @@ final mailboxByPathProvider =
               orElse: () => null,
             ),
       );
+});
+
+/// The second Sent folder of an account to offer merging into the server's
+/// one ([findDuplicateSentFolder]), or null: none, or the user answered "Not
+/// now" less than 14 days ago, or "Don't ask again". The time is checked
+/// whenever the folders or the answer change, so a prompt that comes due
+/// shows at the next folder update (every sync) or screen open.
+final duplicateSentPromptProvider = StreamProvider.autoDispose
+    .family<DuplicateSentFolders?, String>((ref, accountId) {
+  final repo = ref.watch(mailboxRepositoryProvider);
+  final now = ref.watch(todayProvider);
+  return combineLatest(
+    repo.observeMailboxes(accountId),
+    repo.watchDuplicateSentPromptAfter(accountId),
+    (mailboxes, promptAfter) => shouldAskDuplicateSent(promptAfter, now())
+        ? findDuplicateSentFolder(mailboxes)
+        : null,
+  );
 });
 
 final draftRepositoryProvider = Provider<DraftRepository>((ref) {

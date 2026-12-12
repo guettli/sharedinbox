@@ -92,6 +92,24 @@ class FakeMailboxRepositoryBase implements MailboxRepository {
   Stream<Set<FolderRef>> observeHiddenFolders() => Stream.value(const {});
 
   @override
+  Future<int> mergeMailboxInto(
+    String accountId,
+    String fromPath,
+    String intoPath,
+  ) async =>
+      0;
+
+  @override
+  Stream<DateTime?> watchDuplicateSentPromptAfter(String accountId) =>
+      Stream.value(null);
+
+  @override
+  Future<void> setDuplicateSentPromptAfter(
+    String accountId,
+    DateTime? at,
+  ) async {}
+
+  @override
   Future<Mailbox> moveMailbox(
     String accountId,
     String mailboxPath, {

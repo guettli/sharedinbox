@@ -356,6 +356,48 @@ class FakeMailboxRepository implements MailboxRepository {
   @override
   Stream<Set<FolderRef>> observeHiddenFolders() => hiddenFolders.stream;
 
+  /// Every [mergeMailboxInto] call as `(from, into)`.
+  final List<(String, String)> mergeCalls = [];
+
+  /// When set, [mergeMailboxInto] throws it (e.g. the server is offline).
+  Object? mergeError;
+
+  /// When set, [mergeMailboxInto] waits for it before it answers.
+  Future<void>? mergeGate;
+
+  @override
+  Future<int> mergeMailboxInto(
+    String accountId,
+    String fromPath,
+    String intoPath,
+  ) async {
+    mergeCalls.add((fromPath, intoPath));
+    await mergeGate;
+    if (mergeError case final error?) throw error;
+    return 0;
+  }
+
+  /// What [watchDuplicateSentPromptAfter] reports, for every account.
+  DateTime? duplicateSentPromptAfter;
+  // Lives as long as the fake.
+  // ignore: close_sinks
+  final _promptAfterChanges = StreamController<DateTime?>.broadcast();
+
+  @override
+  Stream<DateTime?> watchDuplicateSentPromptAfter(String accountId) async* {
+    yield duplicateSentPromptAfter;
+    yield* _promptAfterChanges.stream;
+  }
+
+  @override
+  Future<void> setDuplicateSentPromptAfter(
+    String accountId,
+    DateTime? at,
+  ) async {
+    duplicateSentPromptAfter = at;
+    _promptAfterChanges.add(at);
+  }
+
   @override
   Future<Mailbox> moveMailbox(
     String accountId,

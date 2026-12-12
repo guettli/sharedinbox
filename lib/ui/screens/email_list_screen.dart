@@ -19,6 +19,7 @@ import 'package:sharedinbox/ui/theme/spacing.dart';
 import 'package:sharedinbox/ui/utils/global_email_search.dart';
 import 'package:sharedinbox/ui/widgets/app_drawer.dart';
 import 'package:sharedinbox/ui/widgets/app_snackbar.dart';
+import 'package:sharedinbox/ui/widgets/duplicate_sent_banner.dart';
 import 'package:sharedinbox/ui/widgets/email_thread_list.dart';
 import 'package:sharedinbox/ui/widgets/new_compose.dart';
 
@@ -308,6 +309,7 @@ class _EmailListScreenState extends ConsumerState<EmailListScreen> {
       body: Column(
         children: [
           _buildSyncErrorBanner(),
+          DuplicateSentBanner(accountId: widget.accountId),
           Expanded(
             child: (_searchResults != null || _searchLoading)
                 ? _buildSearchBody()
