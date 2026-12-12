@@ -21,7 +21,7 @@ void main() {
   group('Migration', () {
     test('schemaVersion matches expected value', () async {
       final db = AppDatabase(NativeDatabase.memory());
-      expect(db.schemaVersion, 90);
+      expect(db.schemaVersion, 91);
       await db.close();
     });
 
@@ -439,7 +439,7 @@ void main() {
       final db = AppDatabase(NativeDatabase(dbFile));
       expect(await _tableColumns(db, 'emails'), contains('reply_to_json'));
       final version = await db.customSelect('PRAGMA user_version').getSingle();
-      expect(version.read<int>('user_version'), 90);
+      expect(version.read<int>('user_version'), dbSchemaVersion);
       await db.close();
     });
 
@@ -480,7 +480,7 @@ void main() {
       db = AppDatabase(NativeDatabase(dbFile));
       expect(await _tableColumns(db, 'emails'), contains('bcc_json'));
       final version = await db.customSelect('PRAGMA user_version').getSingle();
-      expect(version.read<int>('user_version'), 90);
+      expect(version.read<int>('user_version'), dbSchemaVersion);
       await db.close();
     });
 
@@ -511,7 +511,7 @@ void main() {
           .getSingle();
       expect(row.read<int?>('size_bytes'), isNull);
       final version = await db.customSelect('PRAGMA user_version').getSingle();
-      expect(version.read<int>('user_version'), 90);
+      expect(version.read<int>('user_version'), dbSchemaVersion);
       await db.close();
     });
 
@@ -549,7 +549,7 @@ void main() {
       db = AppDatabase(NativeDatabase(dbFile));
       expect(await _tableColumns(db, 'drafts'), contains('bcc_text'));
       final version = await db.customSelect('PRAGMA user_version').getSingle();
-      expect(version.read<int>('user_version'), 90);
+      expect(version.read<int>('user_version'), dbSchemaVersion);
       await db.close();
     });
 
@@ -590,7 +590,7 @@ void main() {
       db = AppDatabase(NativeDatabase(dbFile));
       expect(await _tableColumns(db, 'drafts'), contains('attachments_json'));
       final version = await db.customSelect('PRAGMA user_version').getSingle();
-      expect(version.read<int>('user_version'), 90);
+      expect(version.read<int>('user_version'), dbSchemaVersion);
       await db.close();
     });
 
@@ -638,7 +638,7 @@ void main() {
         containsAll(['pending_upload', 'pending_delete']),
       );
       final version = await db.customSelect('PRAGMA user_version').getSingle();
-      expect(version.read<int>('user_version'), 90);
+      expect(version.read<int>('user_version'), dbSchemaVersion);
       await db.close();
     });
 
@@ -686,7 +686,7 @@ void main() {
       db = AppDatabase(NativeDatabase(dbFile));
       expect(await _tableColumns(db, 'pending_changes'), contains('state'));
       final version = await db.customSelect('PRAGMA user_version').getSingle();
-      expect(version.read<int>('user_version'), 90);
+      expect(version.read<int>('user_version'), dbSchemaVersion);
       await db.close();
     });
 
@@ -736,7 +736,7 @@ void main() {
         containsAll(['lease_until', 'claim_token']),
       );
       final version = await db.customSelect('PRAGMA user_version').getSingle();
-      expect(version.read<int>('user_version'), 90);
+      expect(version.read<int>('user_version'), dbSchemaVersion);
       await db.close();
     });
 
@@ -778,7 +778,7 @@ void main() {
           await db.customSelect('SELECT email_id FROM attachment_files').get();
       expect(files.map((r) => r.read<String>('email_id')), ['acc-x:~kept']);
       final version = await db.customSelect('PRAGMA user_version').getSingle();
-      expect(version.read<int>('user_version'), 90);
+      expect(version.read<int>('user_version'), dbSchemaVersion);
       await db.close();
     });
 
@@ -814,7 +814,7 @@ void main() {
       expect(row.read<int?>('foreign_move_wait_seq'), isNull);
       expect(row.read<int?>('foreign_move_wait_since'), isNull);
       final version = await db.customSelect('PRAGMA user_version').getSingle();
-      expect(version.read<int>('user_version'), 90);
+      expect(version.read<int>('user_version'), dbSchemaVersion);
       await db.close();
     });
 
@@ -847,7 +847,7 @@ void main() {
       expect(row.read<String>('path'), 'Work');
       expect(row.read<String?>('srv_mailbox_id'), isNull);
       final version = await db.customSelect('PRAGMA user_version').getSingle();
-      expect(version.read<int>('user_version'), 90);
+      expect(version.read<int>('user_version'), dbSchemaVersion);
       await db.close();
     });
 
@@ -983,7 +983,7 @@ void main() {
         throwsA(anything),
       );
       final version = await db.customSelect('PRAGMA user_version').getSingle();
-      expect(version.read<int>('user_version'), 90);
+      expect(version.read<int>('user_version'), dbSchemaVersion);
       await db.close();
     });
 
@@ -1183,7 +1183,7 @@ void main() {
       expect(action.originalEmails[0].srvUidValidity, 55);
 
       final version = await db.customSelect('PRAGMA user_version').getSingle();
-      expect(version.read<int>('user_version'), 90);
+      expect(version.read<int>('user_version'), dbSchemaVersion);
       await db.close();
     });
 
@@ -1356,7 +1356,7 @@ void main() {
           .get();
       expect(index, hasLength(1));
       final version = await db.customSelect('PRAGMA user_version').getSingle();
-      expect(version.read<int>('user_version'), 90);
+      expect(version.read<int>('user_version'), dbSchemaVersion);
       await db.close();
     });
 
@@ -1524,7 +1524,7 @@ void main() {
           .get();
       expect(index, hasLength(2));
       final version = await db.customSelect('PRAGMA user_version').getSingle();
-      expect(version.read<int>('user_version'), 90);
+      expect(version.read<int>('user_version'), dbSchemaVersion);
       await db.close();
     });
 
@@ -1613,7 +1613,7 @@ void main() {
         expect(jsonDecode(c.payload), {'name': 'Snoozed', 'role': 'snoozed'});
       }
       final version = await db.customSelect('PRAGMA user_version').getSingle();
-      expect(version.read<int>('user_version'), 90);
+      expect(version.read<int>('user_version'), dbSchemaVersion);
       await db.close();
     });
 
@@ -1684,7 +1684,7 @@ void main() {
           .get();
       expect(logged.map((r) => r.read<String>('account_id')), ['acc-i']);
       final version = await db.customSelect('PRAGMA user_version').getSingle();
-      expect(version.read<int>('user_version'), 90);
+      expect(version.read<int>('user_version'), dbSchemaVersion);
       await db.close();
     });
 
@@ -1739,7 +1739,7 @@ void main() {
         contains('emails_thread_id'),
       );
       final version = await db.customSelect('PRAGMA user_version').getSingle();
-      expect(version.read<int>('user_version'), 90);
+      expect(version.read<int>('user_version'), dbSchemaVersion);
     });
 
     test('v81→v82 adds the encrypted-object tables; the step re-runs',
@@ -1803,7 +1803,7 @@ void main() {
       expect(await present(db), containsAll(tables));
       expect(await db.select(db.mailObjects).get(), hasLength(1));
       final version = await db.customSelect('PRAGMA user_version').getSingle();
-      expect(version.read<int>('user_version'), 90);
+      expect(version.read<int>('user_version'), dbSchemaVersion);
     });
 
     test('v82→v83 adds user_preferences.personal_data_beta, off', () async {
@@ -1838,7 +1838,7 @@ void main() {
       expect(row.menuPosition, 'top');
       expect(row.personalDataBeta, isFalse);
       final version = await db.customSelect('PRAGMA user_version').getSingle();
-      expect(version.read<int>('user_version'), 90);
+      expect(version.read<int>('user_version'), dbSchemaVersion);
     });
 
     test(
@@ -1925,7 +1925,7 @@ void main() {
       expect(await db.select(db.mailObjects).get(), hasLength(1));
       expect(await db.select(db.mailObjectLogEvents).get(), hasLength(1));
       final version = await db.customSelect('PRAGMA user_version').getSingle();
-      expect(version.read<int>('user_version'), 90);
+      expect(version.read<int>('user_version'), dbSchemaVersion);
     });
 
     test(
@@ -2144,7 +2144,7 @@ void main() {
       expect(row.personalDataBeta, isTrue);
       expect(row.defaultItemsAccountId, isNull);
       final version = await db.customSelect('PRAGMA user_version').getSingle();
-      expect(version.read<int>('user_version'), 90);
+      expect(version.read<int>('user_version'), dbSchemaVersion);
     });
 
     test(
@@ -2309,6 +2309,43 @@ void main() {
             .read<int>('user_version'),
         dbSchemaVersion,
       );
+    });
+
+    test(
+        'v90→v91 adds accounts.duplicate_sent_prompt_after (null: ask); the '
+        'step re-runs', () async {
+      final dbFile = File('test_migration_v90_duplicate_sent.db');
+      if (dbFile.existsSync()) dbFile.deleteSync();
+      addTearDown(() {
+        if (dbFile.existsSync()) dbFile.deleteSync();
+      });
+      final fresh = AppDatabase(NativeDatabase(dbFile));
+      await seedAccountRow(fresh, 'acc-x'); // creates the schema
+      await fresh.close();
+
+      // A v90 database with an account, without the column.
+      final rawDb = sqlite.sqlite3.open(dbFile.path)
+        ..execute(
+          'ALTER TABLE accounts DROP COLUMN duplicate_sent_prompt_after;',
+        )
+        ..execute('PRAGMA user_version = 90;');
+      rawDb.close();
+      for (var run = 0; run < 2; run++) {
+        // The second run re-runs the step on the upgraded database (#1084).
+        if (run == 1) {
+          sqlite.sqlite3.open(dbFile.path)
+            ..execute('PRAGMA user_version = 90;')
+            ..close();
+        }
+        final db = AppDatabase(NativeDatabase(dbFile));
+        expect(
+          await _tableColumns(db, 'accounts'),
+          contains('duplicate_sent_prompt_after'),
+        );
+        final account = await db.select(db.accounts).getSingle();
+        expect(account.duplicateSentPromptAfter, isNull);
+        await db.close();
+      }
     });
 
     test(
@@ -2523,7 +2560,7 @@ void main() {
           .getSingle();
       expect(row.read<int>('latest_uid'), 9);
       final version = await db.customSelect('PRAGMA user_version').getSingle();
-      expect(version.read<int>('user_version'), 90);
+      expect(version.read<int>('user_version'), dbSchemaVersion);
     });
 
     test(

@@ -100,6 +100,32 @@ abstract class MailboxRepository {
   /// being sent, or one that may have reached the server).
   Future<bool> undoFolderChange(String accountId, String mailboxId);
 
+  /// Moves every mail of the folder [fromPath] of [accountId] into the
+  /// folder [intoPath] on the server, then deletes [fromPath] (queued, like
+  /// [deleteMailbox] without `removeEmails`: a folder that is still not
+  /// empty on the server is refused, not emptied). Network-only: it needs
+  /// the server and throws when it cannot reach it. Returns the number of
+  /// mails moved.
+  ///
+  /// Throws [MergeBlockedException] while a queued or failed change touches
+  /// [fromPath] (a mail in it, a mail moving into it, the folder itself):
+  /// moving the mail under such a change could lose it. Used to merge a
+  /// second Sent folder into the server's one (`duplicate_sent.dart`).
+  Future<int> mergeMailboxInto(
+    String accountId,
+    String fromPath,
+    String intoPath,
+  );
+
+  /// From when the prompt to merge a second Sent folder of [accountId] may
+  /// show (`shouldAskDuplicateSent`); null: it may show now. Emits again
+  /// when it changes.
+  Stream<DateTime?> watchDuplicateSentPromptAfter(String accountId);
+
+  /// Stores the user's answer to that prompt (`duplicateSentPromptAfter`).
+  /// Local to this device, never synced.
+  Future<void> setDuplicateSentPromptAfter(String accountId, DateTime? at);
+
   /// The folders of every account whose delete is queued (hidden at once,
   /// SYNC-REDESIGN.md §8 phase 5b): their mail shows nowhere, search
   /// included. Emits the current set, then again whenever it changes, so a
@@ -111,3 +137,14 @@ abstract class MailboxRepository {
 
 /// A folder of an account: [path] is `Mailbox.path` (and `Email.mailboxPath`).
 typedef FolderRef = ({String accountId, String path});
+
+/// [MailboxRepository.mergeMailboxInto] refused to start: [message] says
+/// what has to settle first.
+class MergeBlockedException implements Exception {
+  const MergeBlockedException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}

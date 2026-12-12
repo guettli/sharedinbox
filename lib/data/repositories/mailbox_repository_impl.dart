@@ -23,6 +23,7 @@ import 'package:sharedinbox/data/imap/mailbox_path_codec.dart';
 import 'package:sharedinbox/data/imap/message_id_search.dart';
 import 'package:sharedinbox/data/jmap/jmap_client.dart';
 import 'package:sharedinbox/data/repositories/email_state_writer.dart';
+import 'package:sharedinbox/data/repositories/mailbox_merge.dart';
 import 'package:sharedinbox/data/repositories/mailbox_state_writer.dart';
 import 'package:sharedinbox/data/repositories/thread_aggregate.dart';
 
@@ -2432,6 +2433,142 @@ class MailboxRepositoryImpl implements MailboxRepository {
       ),
     );
     _queuedCtrl.add(accountId);
+  }
+
+  /// Network-only (OFFLINE-FIRST.md rule 5): the mail is moved on the
+  /// server directly, then the emptied folder's delete is queued as a user's
+  /// delete is. The local copies of the moved mail go with that delete;
+  /// the next sync of [intoPath] fetches them there.
+  @override
+  Future<int> mergeMailboxInto(
+    String accountId,
+    String fromPath,
+    String intoPath,
+  ) async {
+    final from = await _requireRow(accountId, fromPath);
+    final into = await _requireRow(accountId, intoPath);
+    if (from.id == into.id) {
+      throw ArgumentError('Cannot merge a folder into itself');
+    }
+    if (from.isLocal || into.isLocal) {
+      throw const MergeBlockedException(
+        'A folder is not on the server yet; sync first, then merge',
+      );
+    }
+    // Rule 3: moving a mail out from under its queued change would make the
+    // change fail or land on the wrong copy. A failed change counts too: the
+    // user can still retry it.
+    final blocking = await _unsettledChangesTouching(from);
+    if (blocking > 0) {
+      throw MergeBlockedException(
+        '$blocking change(s) of "${from.displayPath}" are not on the server '
+        'yet; sync (and retry or discard failed changes) first, then merge',
+      );
+    }
+    final account = (await _accounts.getAccount(accountId))!;
+    final password = await _accounts.getPassword(accountId);
+    final moved = switch (account.type) {
+      account_model.AccountType.imap =>
+        await _mergeImap(account, password, from.path, into.path),
+      account_model.AccountType.jmap =>
+        await _mergeJmap(account, password, from.path, into.path),
+    };
+    unawaited(
+      _appLogger?.info(
+        'mailbox.merge',
+        'Moved $moved mail(s) from "${from.displayPath}" into '
+            '"${into.displayPath}" on the server; deleting the folder',
+        accountId: accountId,
+        mailboxPath: from.path,
+        data: {'moved': moved, 'into': into.path},
+      ),
+    );
+    // Without removeEmails: should mail have arrived in the folder since the
+    // move, the server refuses the delete instead of losing that mail.
+    await deleteMailbox(accountId, fromPath);
+    return moved;
+  }
+
+  Future<int> _mergeImap(
+    account_model.Account account,
+    String password,
+    String from,
+    String into,
+  ) async {
+    final client = await _imapConnect(
+      account,
+      _effectiveUsername(account),
+      password,
+    );
+    try {
+      return await imapMoveAllMail(
+        client,
+        from: from,
+        into: into,
+        separator: await _writer.imapSeparator(account.id),
+      );
+    } finally {
+      await closeImapClient(client);
+    }
+  }
+
+  Future<int> _mergeJmap(
+    account_model.Account account,
+    String password,
+    String from,
+    String into,
+  ) async {
+    final jmapUrl = account.jmapUrl;
+    if (jmapUrl == null || jmapUrl.isEmpty) {
+      throw Exception('JMAP account ${account.id} has no jmapUrl');
+    }
+    final jmap = await JmapClient.connect(
+      httpClient: _httpClient,
+      jmapUrl: Uri.parse(jmapUrl),
+      username: _effectiveUsername(account),
+      password: password,
+    );
+    return jmapMoveAllMail(jmap, from: from, into: into);
+  }
+
+  /// The changes of [row]'s account not settled on the server (any state
+  /// but acked, failed included) that touch the folder: its own folder ops,
+  /// changes of a mail in it (locally or on the server), and moves into or
+  /// out of it.
+  Future<int> _unsettledChangesTouching(MailboxRow row) async {
+    final result = await _db.customSelect(
+      'SELECT COUNT(*) AS n FROM pending_changes p '
+      "WHERE p.account_id = ?1 AND p.state <> 'acked' AND ("
+      'p.resource_id = ?3 '
+      'OR p.resource_id IN (SELECT id FROM emails WHERE account_id = ?1 '
+      'AND (mailbox_path = ?2 OR srv_mailbox_path = ?2)) '
+      'OR (json_valid(p.payload) AND ?2 IN ('
+      r"json_extract(p.payload, '$.dest'), json_extract(p.payload, '$.src'), "
+      r"json_extract(p.payload, '$.mailboxPath'))))",
+      variables: [
+        Variable.withString(row.accountId),
+        Variable.withString(row.path),
+        Variable.withString(row.id),
+      ],
+      readsFrom: {_db.pendingChanges, _db.emails},
+    ).getSingle();
+    return result.read<int>('n');
+  }
+
+  @override
+  Stream<DateTime?> watchDuplicateSentPromptAfter(String accountId) =>
+      (_db.select(_db.accounts)..where((t) => t.id.equals(accountId)))
+          .watchSingleOrNull()
+          .map((row) => row?.duplicateSentPromptAfter)
+          .distinct();
+
+  @override
+  Future<void> setDuplicateSentPromptAfter(
+    String accountId,
+    DateTime? at,
+  ) async {
+    await (_db.update(_db.accounts)..where((t) => t.id.equals(accountId)))
+        .write(AccountsCompanion(duplicateSentPromptAfter: Value(at)));
   }
 
   /// How many mails the user saw in [row] when agreeing to delete them with

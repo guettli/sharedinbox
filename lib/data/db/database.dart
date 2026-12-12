@@ -70,6 +70,12 @@ class Accounts extends Table {
   // account's legacy plaintext notes move into encrypted entries (#1375).
   // Local only, never synced; null = not confirmed.
   DateTimeColumn get legacyNotesMigrationConfirmedAt => dateTime().nullable()();
+  // Added in schema v91: from when the prompt to merge a second Sent folder
+  // into the server's one may show again (core/models/duplicate_sent.dart).
+  // null = ask; "Not now" stores now + 14 days, "Don't ask again" a date the
+  // prompt never reaches. Local only, never synced. Nullable for the same
+  // migration-safety reason as [signature].
+  DateTimeColumn get duplicateSentPromptAfter => dateTime().nullable()();
 
   @override
   Set<Column> get primaryKey => {id};
@@ -2772,6 +2778,10 @@ class AppDatabase extends _$AppDatabase {
         await m.createTable(cardSchedules);
       }
       await _createReviewIndexes();
+    }
+    if (from < 91 && await _tableExists(this, 'accounts')) {
+      // The duplicate Sent folder prompt. Re-runnable (#1084).
+      await _addColumnIfMissing(m, accounts, accounts.duplicateSentPromptAfter);
     }
     if (from < 90 && await _tableExists(this, 'sync_log_mailboxes')) {
       // Per-folder display path and failure of a sync cycle. Each step
