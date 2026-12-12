@@ -1731,6 +1731,92 @@ void main() {
       );
     });
 
+    group('syncMailboxes JMAP: a name guess is not blocked by', () {
+      test('a stand-in folder with that role the listing adopts', () async {
+        final r = _makeRepos(
+          httpClient: _mockJmap(
+            apiResponses: [
+              _mailboxGetResponse(
+                state: 'st1',
+                list: [
+                  {
+                    'id': 'mbx-arch',
+                    'name': 'Archive',
+                    'unreadEmails': 0,
+                    'totalEmails': 1,
+                  },
+                ],
+              ),
+            ],
+          ),
+        );
+        await r.accounts.addAccount(_jmapAccount, 'pw');
+        // A move into the counterpart's (role-less on the server) Archive
+        // made a stand-in here before the listing.
+        await MailboxStateWriter(r.db).ensureCounterpartFolder(
+          accountId: 'jmap-1',
+          name: 'Archive',
+          role: 'archive',
+          primarySeq: 1,
+        );
+
+        await r.mailboxes.syncMailboxes('jmap-1');
+
+        final found = await r.mailboxes.findMailboxByRole('jmap-1', 'archive');
+        expect(found?.path, 'mbx-arch');
+      });
+
+      test('a destroyed folder its replacement in the batch stands for',
+          () async {
+        final r = _makeRepos(
+          httpClient: _mockJmap(
+            apiResponses: [
+              _mailboxChangesResponse(
+                oldState: 'st1',
+                newState: 'st2',
+                created: ['mbx-new'],
+                destroyed: ['mbx-old'],
+              ),
+              _mailboxGetResponse(
+                state: 'st2',
+                list: [
+                  {
+                    'id': 'mbx-new',
+                    'name': 'Archive',
+                    'unreadEmails': 0,
+                    'totalEmails': 0,
+                  },
+                ],
+              ),
+            ],
+          ),
+        );
+        await r.accounts.addAccount(_jmapAccount, 'pw');
+        await r.db.into(r.db.mailboxes).insert(
+              MailboxesCompanion.insert(
+                id: 'jmap-1:mbx-old',
+                accountId: 'jmap-1',
+                path: 'mbx-old',
+                name: 'Archive',
+                role: const Value('archive'),
+              ),
+            );
+        await r.db.into(r.db.syncStates).insertOnConflictUpdate(
+              SyncStatesCompanion.insert(
+                accountId: 'jmap-1',
+                resourceType: 'Mailbox',
+                state: 'st1',
+                syncedAt: DateTime.now(),
+              ),
+            );
+
+        await r.mailboxes.syncMailboxes('jmap-1');
+
+        final found = await r.mailboxes.findMailboxByRole('jmap-1', 'archive');
+        expect(found?.path, 'mbx-new');
+      });
+    });
+
     group('syncMailboxes IMAP maps Gmail All Mail to the "all" role', () {
       test(
         'a folder carrying the \\All special-use flag gets role "all"',

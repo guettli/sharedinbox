@@ -835,7 +835,12 @@ class MailboxRepositoryImpl implements MailboxRepository {
         accountId,
         toFetch,
       );
-      await _upsertJmapMailboxes(accountId, fetched, readSeq: readSeq);
+      await _upsertJmapMailboxes(
+        accountId,
+        fetched,
+        readSeq: readSeq,
+        destroyed: destroyed.toSet(),
+      );
     }
 
     // Remove destroyed mailboxes (and their cached emails / sync state).
@@ -970,6 +975,7 @@ class MailboxRepositoryImpl implements MailboxRepository {
     String accountId,
     List<dynamic> mailboxes, {
     required int readSeq,
+    Set<String> destroyed = const {},
   }) async {
     // For JMAP, `path` stores the opaque mailbox ID (so Email rows can
     // reference it via mailboxPath) but the UI wants the hierarchical,
@@ -985,7 +991,11 @@ class MailboxRepositoryImpl implements MailboxRepository {
     // outside it have: a role guessed from a name is given only when no
     // other folder has it, so a plain "Sent" next to the server's "Sent
     // Items" is no second Sent folder. An incremental batch may hold only
-    // the plain one; the cached rows stand for the rest.
+    // the plain one; the cached rows stand for the rest. Not a local row
+    // (a counterpart's stand-in or a folder whose create is not acked yet
+    // carries the role it is meant to have, and a listed folder may adopt
+    // it), nor one this batch's changes destroy (its replacement may be
+    // in the batch).
     final batch = [for (final mb in mailboxes) mb as Map<String, dynamic>];
     final batchIds = {for (final m in batch) m['id'] as String};
     final serverRoles = {
@@ -997,7 +1007,11 @@ class MailboxRepositoryImpl implements MailboxRepository {
         _db.mailboxes,
       )..where((t) => t.accountId.equals(accountId)))
           .get())
-        if (r.role != null && !batchIds.contains(r.path)) r.role!,
+        if (r.role != null &&
+            !r.isLocal &&
+            !batchIds.contains(r.path) &&
+            !destroyed.contains(r.path))
+          r.role!,
     };
     for (final m in batch) {
       final jmapId = m['id'] as String;
