@@ -1220,6 +1220,8 @@ class _FuzzRun {
         r'STORE +\Seen' || r'STORE -\Seen' => intent.touchedSeen,
         r'STORE +\Flagged' || r'STORE -\Flagged' => intent.touchedFlagged,
         r'STORE +\Deleted' || 'EXPUNGE' => intent.touchedExpunge,
+        // An archive move tags the mail first (spam filters learn ham).
+        r'STORE +$NotJunk' => intent.touchedLocation,
         final c when c.startsWith('MOVE ') => intent.touchedLocation,
         _ => false,
       };

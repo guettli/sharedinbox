@@ -39,6 +39,14 @@ Map<String, Object> _prevSnooze(Email row) {
 /// the folder is not known locally yet (the flush resolves or creates it).
 const _snoozedPlaceholder = 'Snoozed';
 
+/// Payload key of a queued `move` whose flush also adds the `$NotJunk`
+/// keyword (see [_UserActions._archiveMarksNotJunk]).
+const notJunkPayloadKey = 'notJunk';
+
+/// The IMAP keyword (JMAP `$notjunk`) that tells a spam filter a mail is
+/// wanted.
+const imapNotJunkKeyword = r'$NotJunk';
+
 /// Whether [mailboxPath] is the Snoozed folder at [snoozedPath], or the
 /// literal `Snoozed` a snooze queued before that folder was known uses.
 bool _isSnoozedPath(String mailboxPath, String snoozedPath) =>
@@ -336,6 +344,11 @@ extension _UserActions on EmailRepositoryImpl {
     // flush also strips the server-side `snz:` keyword, which sync would
     // otherwise read back into `snoozedUntil`.
     final clearSnooze = row.snoozedUntil != null;
+    final notJunk = await _archiveMarksNotJunk(
+      row.accountId,
+      srcMailboxPath,
+      destMailboxPath,
+    );
 
     if (account.type == account_model.AccountType.jmap) {
       await _enqueueChange(
@@ -346,6 +359,7 @@ extension _UserActions on EmailRepositoryImpl {
           'src': srcMailboxPath,
           'dest': destMailboxPath,
           if (clearSnooze) 'clearSnooze': true,
+          if (notJunk) notJunkPayloadKey: true,
           ..._prevSnooze(row),
         }),
       );
@@ -365,6 +379,7 @@ extension _UserActions on EmailRepositoryImpl {
           // [_retryImapMoveByMessageId]) instead of silently no-op'ing (#1048).
           if (row.messageId != null) 'messageId': row.messageId,
           if (clearSnooze) 'clearSnooze': true,
+          if (notJunk) notJunkPayloadKey: true,
           ..._prevSnooze(row),
         }),
       );
@@ -392,6 +407,27 @@ extension _UserActions on EmailRepositoryImpl {
         },
       ),
     );
+  }
+
+  /// Whether a move from [src] to [dest] on [accountId] also tags the mail
+  /// `$NotJunk` on the server: filing it in the Archive says it is wanted
+  /// mail, and a server that learns spam from the keyword (Stalwart) takes
+  /// it as ham; a plain move there teaches it nothing. Not from Junk
+  /// (leaving Junk teaches ham already, over IMAP and JMAP; the keyword
+  /// would count it twice) nor from Trash (Stalwart ignores mail in Trash).
+  ///
+  /// Accepted gaps: an Undo after the flush moves the mail back but keeps
+  /// the ham sample (removing the keyword teaches nothing), and a mail
+  /// moved Junk -> Inbox -> Archive over IMAP counts as ham twice (once for
+  /// leaving Junk, once for the keyword).
+  Future<bool> _archiveMarksNotJunk(
+    String accountId,
+    String src,
+    String dest,
+  ) async {
+    if (await _mailboxRole(accountId, dest) != 'archive') return false;
+    final srcRole = await _mailboxRole(accountId, src);
+    return srcRole != 'junk' && srcRole != 'trash';
   }
 
   /// The local part of a move of [row] to [destMailboxPath], after the move

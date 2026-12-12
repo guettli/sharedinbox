@@ -260,6 +260,10 @@ extension _FlushJmap on EmailRepositoryImpl {
         final destMailboxId = payload['dest'] as String;
         final moveUpdate = <String, dynamic>{
           'mailboxIds': {destMailboxId: true},
+          // Archived: the spam filter learns ham from the keyword, in the
+          // same update as the move (see `_archiveMarksNotJunk`).
+          if (payload[notJunkPayloadKey] == true)
+            'keywords/${_imapFlagToJmapKeyword(imapNotJunkKeyword)}': true,
           if (payload['clearSnooze'] == true)
             ...await _jmapSnoozeKeywordRemovals(jmap, jmapEmailId),
         };
