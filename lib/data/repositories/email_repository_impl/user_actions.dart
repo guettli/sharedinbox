@@ -412,8 +412,14 @@ extension _UserActions on EmailRepositoryImpl {
   /// Whether a move from [src] to [dest] on [accountId] also tags the mail
   /// `$NotJunk` on the server: filing it in the Archive says it is wanted
   /// mail, and a server that learns spam from the keyword (Stalwart) takes
-  /// it as ham; a plain move there teaches it nothing. Not from Junk (leaving Junk teaches ham already, the keyword
+  /// it as ham; a plain move there teaches it nothing. Not from Junk
+  /// (leaving Junk teaches ham already, over IMAP and JMAP; the keyword
   /// would count it twice) nor from Trash (Stalwart ignores mail in Trash).
+  ///
+  /// Accepted gaps: an Undo after the flush moves the mail back but keeps
+  /// the ham sample (removing the keyword teaches nothing), and a mail
+  /// moved Junk -> Inbox -> Archive over IMAP counts as ham twice (once for
+  /// leaving Junk, once for the keyword).
   Future<bool> _archiveMarksNotJunk(
     String accountId,
     String src,

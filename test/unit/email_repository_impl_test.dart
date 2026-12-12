@@ -10001,6 +10001,83 @@ void main() {
       expect(spy.calls, [r'store add 5,6 $NotJunk', 'move INBOX:5,6->Archive']);
     });
 
+    test('IMAP: tagged and plain archive moves go in separate batches',
+        () async {
+      final spy = _uidPlusSpy(
+        copyUidSourceToTarget: const {5: 50, 6: 60, 7: 70, 8: 80},
+      );
+      final r = _makeRepos(imapConnect: (_, __, ___) async => spy);
+      await r.accounts.addAccount(_account, 'pw');
+      for (final (uid, notJunk) in const [
+        (5, true),
+        (6, true),
+        (7, false),
+        (8, false),
+      ]) {
+        await r.db.into(r.db.emails).insert(
+              EmailsCompanion.insert(
+                id: 'acc-1:INBOX:$uid',
+                accountId: 'acc-1',
+                mailboxPath: 'INBOX',
+                uid: uid,
+                receivedAt: DateTime(2024),
+                messageId: Value('<m$uid@example.com>'),
+              ),
+            );
+        await r.db.into(r.db.pendingChanges).insert(
+              PendingChangesCompanion.insert(
+                accountId: 'acc-1',
+                resourceType: 'Email',
+                resourceId: 'acc-1:INBOX:$uid',
+                changeType: 'move',
+                payload: jsonEncode({
+                  'uid': uid,
+                  'mailboxPath': 'INBOX',
+                  'dest': 'Archive',
+                  'messageId': '<m$uid@example.com>',
+                  if (notJunk) 'notJunk': true,
+                }),
+                createdAt: DateTime.now(),
+              ),
+            );
+      }
+
+      expect(await r.emails.flushPendingChanges('acc-1', 'pw'), 4);
+
+      expect(spy.calls, [
+        r'store add 5,6 $NotJunk',
+        'move INBOX:5,6->Archive',
+        'move INBOX:7,8->Archive',
+      ]);
+    });
+
+    test('IMAP: a STORE timeout fails the archive move instead of skipping',
+        () async {
+      final spy = _TimeoutStoreImapClient();
+      final r = _makeRepos(imapConnect: (_, __, ___) async => spy);
+      await r.accounts.addAccount(_account, 'pw');
+      await r.db.into(r.db.pendingChanges).insert(
+            PendingChangesCompanion.insert(
+              accountId: 'acc-1',
+              resourceType: 'Email',
+              resourceId: 'acc-1:INBOX:5',
+              changeType: 'move',
+              payload: jsonEncode({
+                'uid': 5,
+                'mailboxPath': 'INBOX',
+                'dest': 'Archive',
+                'notJunk': true,
+              }),
+              createdAt: DateTime.now(),
+            ),
+          );
+
+      await r.emails.flushPendingChanges('acc-1', 'pw');
+
+      expect(spy.movedToMailbox, isNull);
+      expect(await r.db.select(r.db.pendingChanges).get(), hasLength(1));
+    });
+
     test('IMAP: a refused keyword does not stop the archive move', () async {
       final spy = _NoKeywordsImapClient();
       final r = _makeRepos(imapConnect: (_, __, ___) async => spy);
@@ -14408,6 +14485,21 @@ class _NoKeywordsImapClient extends SnoozeSpyImapClient {
   ) async {
     if (flags.any((f) => !f.startsWith(r'\'))) {
       throw imap.ImapException(this, 'NO [CANNOT] keywords not allowed');
+    }
+    return super.fakeStore(sequence, flags, action);
+  }
+}
+
+/// Times out every STORE of a keyword on a socket that stays connected.
+class _TimeoutStoreImapClient extends SnoozeSpyImapClient {
+  @override
+  Future<imap.StoreImapResult> fakeStore(
+    imap.MessageSequence sequence,
+    List<String> flags,
+    imap.StoreAction action,
+  ) async {
+    if (flags.any((f) => !f.startsWith(r'\'))) {
+      throw TimeoutException('no answer to STORE');
     }
     return super.fakeStore(sequence, flags, action);
   }

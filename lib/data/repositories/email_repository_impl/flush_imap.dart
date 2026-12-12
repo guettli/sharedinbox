@@ -1365,9 +1365,10 @@ extension _FlushImap on EmailRepositoryImpl {
   /// Adds `$NotJunk` to [seq] in the selected folder before an archive
   /// move ([notJunkPayloadKey]), so a spam filter that learns from the
   /// keyword (Stalwart) takes it as ham.
-  /// Best effort: a server that keeps no custom keywords refuses it, and the
-  /// move goes ahead without; only a lost connection ends the change. Not
-  /// taken back when the move fails: the next try sets it again, and
+  /// Best effort: a server that refuses the keyword (a tagged NO [CANNOT]
+  /// or the like, or a BAD about the command) gets the move without it;
+  /// any other error (lost connection, timeout) fails the change as usual.
+  /// Not taken back when the move fails: the next try sets it again, and
   /// removing it teaches the filter nothing.
   Future<void> _tagImapNotJunk(
     imap.ImapClient client,
@@ -1381,7 +1382,10 @@ extension _FlushImap on EmailRepositoryImpl {
         silent: true,
       );
     } catch (e) {
-      if (_isImapConnectionLost(client, e)) rethrow;
+      if (_isImapConnectionLost(client, e) ||
+          !(isImapPermanentRefusal(e) || isImapPermanentBad(e))) {
+        rethrow;
+      }
       log('IMAP: $imapNotJunkKeyword not stored, moving without: $e');
     }
   }
