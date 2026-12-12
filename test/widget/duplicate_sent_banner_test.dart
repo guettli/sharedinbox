@@ -164,6 +164,17 @@ void main() {
     expect(r.merged, ['acc-1', 'jmap-1']);
   });
 
+  testWidgets('a failed counterpart lookup is no failed merge', (tester) async {
+    final r = await _pump(tester);
+    r.repo.counterpartsError = StateError('database closed');
+    await tester.tap(find.text('Merge'));
+    await tester.pumpAndSettle();
+
+    expect(r.merged, ['acc-1']);
+    expect(find.textContaining('Could not merge'), findsNothing);
+    expect(find.textContaining('Moved'), findsOneWidget);
+  });
+
   testWidgets('leaving the screen during the merge still syncs',
       (tester) async {
     final gate = Completer<void>();

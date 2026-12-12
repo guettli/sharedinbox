@@ -401,9 +401,14 @@ class FakeMailboxRepository implements MailboxRepository {
   /// What [counterpartAccountIds] answers, for every account.
   List<String> counterparts = const [];
 
+  /// When set, [counterpartAccountIds] throws it.
+  Object? counterpartsError;
+
   @override
-  Future<List<String>> counterpartAccountIds(String accountId) async =>
-      counterparts;
+  Future<List<String>> counterpartAccountIds(String accountId) async {
+    if (counterpartsError case final e?) throw e;
+    return counterparts;
+  }
 
   @override
   Future<Mailbox> moveMailbox(

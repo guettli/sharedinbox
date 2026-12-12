@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -102,18 +104,20 @@ class _DuplicateSentBannerState extends ConsumerState<DuplicateSentBanner> {
         duplicate.path,
         sent.path,
       );
-      // A counterpart account (IMAP and JMAP of one login) lists the same
-      // folders: its sync drops the merged one there too, so it does not
-      // ask again.
-      for (final id in [
-        widget.accountId,
-        ...await repo.counterpartAccountIds(widget.accountId),
-      ]) {
-        syncNow(id);
-      }
+      syncNow(widget.accountId);
       messenger.show(
         'Moved $moved mail(s) into "${sent.displayPath}".',
         accountId: widget.accountId,
+      );
+      // A counterpart account (IMAP and JMAP of one login) lists the same
+      // folders: its sync drops the merged one there too, so it does not
+      // ask again once that sync is through. The merge is done: a failed
+      // lookup here is no failed merge.
+      unawaited(
+        repo.counterpartAccountIds(widget.accountId).then(
+              (ids) => ids.forEach(syncNow),
+              onError: (Object _) {},
+            ),
       );
     } catch (e) {
       messenger.show(
