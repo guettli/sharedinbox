@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -44,16 +45,26 @@ const _folders = [
   ),
 ];
 
-Future<({FakeMailboxRepository repo, List<String> merged})> _pump(
+typedef _Pumped = ({
+  FakeMailboxRepository repo,
+  List<String> merged,
+  ValueNotifier<bool> shown,
+});
+
+Future<_Pumped> _pump(
   WidgetTester tester, {
   DateTime? promptAfter,
   DateTime? now,
   Object? mergeError,
+  Future<void>? mergeGate,
 }) async {
   final repo = FakeMailboxRepository([..._folders])
     ..duplicateSentPromptAfter = promptAfter
-    ..mergeError = mergeError;
+    ..mergeError = mergeError
+    ..mergeGate = mergeGate;
   final merged = <String>[];
+  final shown = ValueNotifier(true);
+  addTearDown(shown.dispose);
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
@@ -61,19 +72,26 @@ Future<({FakeMailboxRepository repo, List<String> merged})> _pump(
         todayProvider.overrideWithValue(() => now ?? _now),
         appLogRepositoryProvider
             .overrideWithValue(const NoOpAppLogRepository()),
+        syncNowProvider.overrideWithValue((id) {
+          merged.add(id);
+          return true;
+        }),
       ],
       child: MaterialApp(
         home: Scaffold(
-          body: DuplicateSentBanner(
-            accountId: 'acc-1',
-            onMerged: () => merged.add('acc-1'),
+          // Off: the user left the screen (the app's messenger stays).
+          body: ValueListenableBuilder(
+            valueListenable: shown,
+            builder: (_, on, __) => on
+                ? const DuplicateSentBanner(accountId: 'acc-1')
+                : const SizedBox.shrink(),
           ),
         ),
       ),
     ),
   );
   await tester.pumpAndSettle();
-  return (repo: repo, merged: merged);
+  return (repo: repo, merged: merged, shown: shown);
 }
 
 const _question = 'This account has two Sent folders: "Sent" (298 mails) and '
@@ -134,6 +152,22 @@ void main() {
     expect(r.repo.mergeCalls, [('Sent', 'Sent Items')]);
     expect(r.merged, ['acc-1']);
     expect(r.repo.duplicateSentPromptAfter, isNull);
+  });
+
+  testWidgets('leaving the screen during the merge still syncs',
+      (tester) async {
+    final gate = Completer<void>();
+    final r = await _pump(tester, mergeGate: gate.future);
+    await tester.tap(find.text('Merge'));
+    await tester.pump();
+    r.shown.value = false;
+    await tester.pump();
+    expect(find.byType(DuplicateSentBanner), findsNothing);
+    gate.complete();
+    await tester.pumpAndSettle();
+
+    expect(r.repo.mergeCalls, [('Sent', 'Sent Items')]);
+    expect(r.merged, ['acc-1']);
   });
 
   testWidgets('offline: says it needs a connection and keeps the banner',

@@ -19,6 +19,21 @@ String encodeImapMailboxPath(String path, String separator) => path
     .map((segment) => Mailbox.encode(segment, separator))
     .join(separator);
 
+/// The `targetMailboxPath` to hand enough_mail's `uidMove` for the decoded
+/// Unicode [path]. Unlike SELECT, enough_mail encodes this argument itself,
+/// but only its last segment (after its own idea of the separator), and not
+/// at all on a UTF8=ACCEPT server: so the parent segments go encoded and the
+/// leaf decoded. Encoding all of it here would encode the leaf twice (a
+/// non-ASCII or `&` name then names a folder that does not exist).
+String imapMoveTargetPath(ImapClient client, String path) {
+  if (client.serverInfo.supportsUtf8) return path;
+  final separator = client.serverInfo.pathSeparator ?? '/';
+  final cut = path.lastIndexOf(separator);
+  if (cut == -1) return path;
+  final parent = encodeImapMailboxPath(path.substring(0, cut), separator);
+  return '$parent${path.substring(cut)}';
+}
+
 extension UnicodeMailboxSelect on ImapClient {
   /// Selects a mailbox given its decoded Unicode [path], encoding it to
   /// modified UTF-7 first so folders with non-ASCII names (umlauts, …) are

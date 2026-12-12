@@ -309,11 +309,7 @@ class _EmailListScreenState extends ConsumerState<EmailListScreen> {
       body: Column(
         children: [
           _buildSyncErrorBanner(),
-          DuplicateSentBanner(
-            accountId: widget.accountId,
-            onMerged: () =>
-                ref.read(syncManagerProvider).syncNow(widget.accountId),
-          ),
+          DuplicateSentBanner(accountId: widget.accountId),
           Expanded(
             child: (_searchResults != null || _searchLoading)
                 ? _buildSearchBody()

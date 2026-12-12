@@ -16,7 +16,8 @@ import 'package:sharedinbox/data/jmap/jmap_client.dart';
 const mergeMoveBatch = 50;
 
 /// Moves every mail of the IMAP folder [from] into [into] (decoded paths,
-/// [separator] the account's hierarchy separator) with `UID MOVE`. Returns
+/// [separator] the account's hierarchy separator, for the SELECT) with
+/// `UID MOVE`. Returns
 /// the number of mails moved.
 Future<int> imapMoveAllMail(
   imap.ImapClient client, {
@@ -27,7 +28,7 @@ Future<int> imapMoveAllMail(
   await client.selectMailboxByPath(encodeImapMailboxPath(from, separator));
   final found = await client.uidSearchMessages(searchCriteria: 'ALL');
   final uids = found.matchingSequence?.toList() ?? const <int>[];
-  final target = encodeImapMailboxPath(into, separator);
+  final target = imapMoveTargetPath(client, into);
   for (var i = 0; i < uids.length; i += mergeMoveBatch) {
     await client.uidMove(
       imap.MessageSequence.fromIds(

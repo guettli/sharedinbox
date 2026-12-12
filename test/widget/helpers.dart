@@ -362,6 +362,9 @@ class FakeMailboxRepository implements MailboxRepository {
   /// When set, [mergeMailboxInto] throws it (e.g. the server is offline).
   Object? mergeError;
 
+  /// When set, [mergeMailboxInto] waits for it before it answers.
+  Future<void>? mergeGate;
+
   @override
   Future<int> mergeMailboxInto(
     String accountId,
@@ -369,6 +372,7 @@ class FakeMailboxRepository implements MailboxRepository {
     String intoPath,
   ) async {
     mergeCalls.add((fromPath, intoPath));
+    await mergeGate;
     if (mergeError case final error?) throw error;
     return 0;
   }

@@ -2534,11 +2534,15 @@ class MailboxRepositoryImpl implements MailboxRepository {
   /// The changes of [row]'s account not settled on the server (any state
   /// but acked, failed included) that touch the folder: its own folder ops,
   /// changes of a mail in it (locally or on the server), and moves into or
-  /// out of it.
+  /// out of it. Not a failed delete of the folder itself (the server
+  /// refused it, e.g. mail arrived during an earlier merge): the delete this
+  /// merge queues replaces it ([MailboxStateWriter.enqueueDelete]).
   Future<int> _unsettledChangesTouching(MailboxRow row) async {
     final result = await _db.customSelect(
       'SELECT COUNT(*) AS n FROM pending_changes p '
-      "WHERE p.account_id = ?1 AND p.state <> 'acked' AND ("
+      "WHERE p.account_id = ?1 AND p.state <> 'acked' "
+      "AND NOT (p.resource_id = ?3 AND p.state = 'failed' "
+      'AND p.change_type = ?4) AND ('
       'p.resource_id = ?3 '
       'OR p.resource_id IN (SELECT id FROM emails WHERE account_id = ?1 '
       'AND (mailbox_path = ?2 OR srv_mailbox_path = ?2)) '
@@ -2549,6 +2553,7 @@ class MailboxRepositoryImpl implements MailboxRepository {
         Variable.withString(row.accountId),
         Variable.withString(row.path),
         Variable.withString(row.id),
+        Variable.withString(deleteMailboxOp),
       ],
       readsFrom: {_db.pendingChanges, _db.emails},
     ).getSingle();

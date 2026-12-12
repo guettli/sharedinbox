@@ -9,7 +9,8 @@ import 'package:sharedinbox/core/models/account.dart';
 import 'package:sharedinbox/core/repositories/mailbox_repository.dart';
 import 'package:sharedinbox/core/services/app_logger.dart';
 import 'package:sharedinbox/data/db/database.dart' hide Account;
-import 'package:sharedinbox/data/db/mailbox_fold.dart' show deleteMailboxOp;
+import 'package:sharedinbox/data/db/mailbox_fold.dart'
+    show deleteMailboxOp, mailboxResourceType;
 import 'package:sharedinbox/data/repositories/account_repository_impl.dart';
 import 'package:sharedinbox/data/repositories/mailbox_repository_impl.dart';
 
@@ -160,6 +161,54 @@ void main() {
       expect(payload['removeEmails'], isNot(true));
       final merge = r.logs.rows.where((e) => e.event == 'mailbox.merge');
       expect(merge.single.dataJson, contains('"moved":3'));
+    });
+
+    test(
+        'IMAP: the UID MOVE target goes with its parents encoded and its '
+        'leaf decoded (enough_mail encodes the leaf itself)', () async {
+      for (final (target, wire) in [
+        ('Éléments envoyés', 'Éléments envoyés'),
+        ('Ordner Ä/Éléments & co', 'Ordner &AMQ-/Éléments & co'),
+      ]) {
+        final spy = SnoozeSpyImapClient(
+          searchResultsByMailbox: {
+            'Sent': [7],
+          },
+        );
+        final r =
+            await _rig(testImapAccount, imapClient: spy, sentPath: target);
+
+        await r.repo.mergeMailboxInto('acc-1', 'Sent', target);
+
+        expect(spy.moves, ['Sent:7->$wire']);
+      }
+    });
+
+    test('IMAP: a merge again after the server refused the delete works',
+        () async {
+      final spy = SnoozeSpyImapClient(
+        searchResultsByMailbox: {
+          'Sent': [9],
+        },
+      );
+      final r = await _rig(testImapAccount, imapClient: spy);
+      // An earlier merge's delete, refused: mail arrived in the meantime.
+      await r.db.into(r.db.pendingChanges).insert(
+            PendingChangesCompanion.insert(
+              accountId: 'acc-1',
+              resourceType: mailboxResourceType,
+              resourceId: 'acc-1:Sent',
+              changeType: deleteMailboxOp,
+              payload: '{}',
+              createdAt: DateTime(2026),
+              state: const Value('failed'),
+            ),
+          );
+
+      expect(await r.repo.mergeMailboxInto('acc-1', 'Sent', 'Sent Items'), 1);
+      final deletes = await _folderDeletes(r.db);
+      expect(deletes.map((d) => d.state), isNot(contains('failed')));
+      expect(deletes, hasLength(1));
     });
 
     test('IMAP: an empty folder is only deleted', () async {

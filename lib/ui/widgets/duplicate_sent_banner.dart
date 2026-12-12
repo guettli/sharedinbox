@@ -20,17 +20,12 @@ const duplicateSentNeedsConnection =
 /// is no such folder or the user asked not to be asked now.
 ///
 /// The merge is network-only (OFFLINE-FIRST.md rule 5): when it fails the
-/// banner stays and says why. [onMerged] runs after a merge, to sync the
-/// account so the moved mail shows in the Sent folder soon.
+/// banner stays and says why. After a merge it syncs the account, so the
+/// moved mail shows in the Sent folder soon.
 class DuplicateSentBanner extends ConsumerStatefulWidget {
-  const DuplicateSentBanner({
-    super.key,
-    required this.accountId,
-    required this.onMerged,
-  });
+  const DuplicateSentBanner({super.key, required this.accountId});
 
   final String accountId;
-  final VoidCallback onMerged;
 
   @override
   ConsumerState<DuplicateSentBanner> createState() =>
@@ -95,14 +90,18 @@ class _DuplicateSentBannerState extends ConsumerState<DuplicateSentBanner> {
   Future<void> _merge(DuplicateSentFolders folders) async {
     final (:duplicate, :sent) = folders;
     final messenger = context.appMessenger();
+    // Read before the await: the user may leave the screen during the merge,
+    // and a disposed ref cannot read any more; the sync must still start.
+    final repo = ref.read(mailboxRepositoryProvider);
+    final syncNow = ref.read(syncNowProvider);
     setState(() => _merging = true);
     try {
-      final moved = await ref.read(mailboxRepositoryProvider).mergeMailboxInto(
-            widget.accountId,
-            duplicate.path,
-            sent.path,
-          );
-      widget.onMerged();
+      final moved = await repo.mergeMailboxInto(
+        widget.accountId,
+        duplicate.path,
+        sent.path,
+      );
+      syncNow(widget.accountId);
       messenger.show(
         'Moved $moved mail(s) into "${sent.displayPath}".',
         accountId: widget.accountId,
