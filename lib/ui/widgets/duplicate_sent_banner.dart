@@ -21,7 +21,8 @@ const duplicateSentNeedsConnection =
 ///
 /// The merge is network-only (OFFLINE-FIRST.md rule 5): when it fails the
 /// banner stays and says why. After a merge it syncs the account, so the
-/// moved mail shows in the Sent folder soon.
+/// moved mail shows in the Sent folder soon. An answer, and a merge, count
+/// for the account's counterparts too, so the user is asked once.
 class DuplicateSentBanner extends ConsumerStatefulWidget {
   const DuplicateSentBanner({super.key, required this.accountId});
 
@@ -101,7 +102,15 @@ class _DuplicateSentBannerState extends ConsumerState<DuplicateSentBanner> {
         duplicate.path,
         sent.path,
       );
-      syncNow(widget.accountId);
+      // A counterpart account (IMAP and JMAP of one login) lists the same
+      // folders: its sync drops the merged one there too, so it does not
+      // ask again.
+      for (final id in [
+        widget.accountId,
+        ...await repo.counterpartAccountIds(widget.accountId),
+      ]) {
+        syncNow(id);
+      }
       messenger.show(
         'Moved $moved mail(s) into "${sent.displayPath}".',
         accountId: widget.accountId,

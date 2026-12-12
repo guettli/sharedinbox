@@ -398,6 +398,13 @@ class FakeMailboxRepository implements MailboxRepository {
     _promptAfterChanges.add(at);
   }
 
+  /// What [counterpartAccountIds] answers, for every account.
+  List<String> counterparts = const [];
+
+  @override
+  Future<List<String>> counterpartAccountIds(String accountId) async =>
+      counterparts;
+
   @override
   Future<Mailbox> moveMailbox(
     String accountId,

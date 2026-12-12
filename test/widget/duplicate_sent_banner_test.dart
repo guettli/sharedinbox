@@ -57,11 +57,13 @@ Future<_Pumped> _pump(
   DateTime? now,
   Object? mergeError,
   Future<void>? mergeGate,
+  List<String> counterparts = const [],
 }) async {
   final repo = FakeMailboxRepository([..._folders])
     ..duplicateSentPromptAfter = promptAfter
     ..mergeError = mergeError
-    ..mergeGate = mergeGate;
+    ..mergeGate = mergeGate
+    ..counterparts = counterparts;
   final merged = <String>[];
   final shown = ValueNotifier(true);
   addTearDown(shown.dispose);
@@ -152,6 +154,14 @@ void main() {
     expect(r.repo.mergeCalls, [('Sent', 'Sent Items')]);
     expect(r.merged, ['acc-1']);
     expect(r.repo.duplicateSentPromptAfter, isNull);
+  });
+
+  testWidgets('"Merge" also syncs the counterpart account', (tester) async {
+    final r = await _pump(tester, counterparts: ['jmap-1']);
+    await tester.tap(find.text('Merge'));
+    await tester.pumpAndSettle();
+
+    expect(r.merged, ['acc-1', 'jmap-1']);
   });
 
   testWidgets('leaving the screen during the merge still syncs',
