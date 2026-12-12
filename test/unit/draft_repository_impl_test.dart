@@ -1018,7 +1018,13 @@ void main() {
       await repo.syncDrafts('acc-1');
 
       expect(client.selected, ['Entw&APw-rfe']);
-      expect(client.appendedTo, ['Entw&APw-rfe']);
+      // APPEND gets the leaf decoded: enough_mail encodes it itself, so
+      // the wire carries it once encoded, as SELECT does.
+      expect(client.appendedTo, ['Entwürfe']);
+      expect(
+        client.appendedTo.map((path) => imap.Mailbox.encode(path!, '/')),
+        ['Entw&APw-rfe'],
+      );
     });
   });
 

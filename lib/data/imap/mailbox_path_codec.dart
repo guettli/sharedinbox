@@ -19,15 +19,24 @@ String encodeImapMailboxPath(String path, String separator) => path
     .map((segment) => Mailbox.encode(segment, separator))
     .join(separator);
 
-/// The `targetMailboxPath` to hand enough_mail's `uidMove` for the decoded
-/// Unicode [path]. Unlike SELECT, enough_mail encodes this argument itself,
-/// but only its last segment (after its own idea of the separator), and not
-/// at all on a UTF8=ACCEPT server: so the parent segments go encoded and the
-/// leaf decoded. Encoding all of it here would encode the leaf twice (a
-/// non-ASCII or `&` name then names a folder that does not exist).
-String imapMoveTargetPath(ImapClient client, String path) {
-  if (client.serverInfo.supportsUtf8) return path;
+/// The mailbox path to hand enough_mail for the decoded Unicode [path] where
+/// it encodes the argument itself: `targetMailboxPath` of `uidMove`/`uidCopy`
+/// and `appendMessage`, `createMailbox`, and the new name of
+/// `renameMailbox`. enough_mail encodes only the last segment (after its own
+/// idea of the separator): so the parent segments go encoded and the leaf
+/// decoded. Encoding all of it here would encode the leaf twice (a non-ASCII
+/// or `&` name then names a folder that does not exist); passing it decoded
+/// sends a non-ASCII parent raw.
+///
+/// On a server that advertises UTF8=ACCEPT (Gmail) enough_mail sends the
+/// argument as it is. Nobody sends `ENABLE UTF8=ACCEPT`, so the server still
+/// talks modified UTF-7 (RFC 6855 §3): the whole path goes encoded, the form
+/// LIST answers with and SELECT sends.
+String imapTargetPath(ImapClient client, String path) {
   final separator = client.serverInfo.pathSeparator ?? '/';
+  if (client.serverInfo.supportsUtf8) {
+    return encodeImapMailboxPath(path, separator);
+  }
   final cut = path.lastIndexOf(separator);
   if (cut == -1) return path;
   final parent = encodeImapMailboxPath(path.substring(0, cut), separator);
