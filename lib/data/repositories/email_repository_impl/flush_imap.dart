@@ -384,7 +384,8 @@ extension _FlushImap on EmailRepositoryImpl {
       if (src is! String || dest is! String || uid is! int) return null;
       // Rows stamped with different UIDVALIDITYs never share a MOVE.
       return (
-        key: '$src\u0000$dest\u0000${payload['uidValidity']}',
+        key: '$src\u0000$dest\u0000${payload['uidValidity']}'
+            '\u0000${payload[notJunkPayloadKey] == true}',
         uid: uid,
       );
     } catch (_) {
@@ -535,6 +536,16 @@ extension _FlushImap on EmailRepositoryImpl {
     } catch (e) {
       return (moved: <PendingChangeRow>{}, error: e, moveSent: false);
     }
+    if (payload[notJunkPayloadKey] == true) {
+      try {
+        await _tagImapNotJunk(
+          client,
+          imap.MessageSequence.fromIds(uidOf.values.toList(), isUid: true),
+        );
+      } catch (e) {
+        return (moved: <PendingChangeRow>{}, error: e, moveSent: false);
+      }
+    }
     // Taken before the MOVE (SYNC-REDESIGN.md §4.1): its answer is at least
     // this new.
     final moveSeq = await _state.nextReadSeq();
@@ -666,10 +677,25 @@ extension _FlushImap on EmailRepositoryImpl {
       messageId: messageId,
       // The source is selected; look in the destination before moving.
       movedNothing: true,
-      beforeMove: payload['clearSnooze'] == true
-          ? (s) => _removeImapSnoozeFlags(client, s, undo: undo)
-          : null,
+      beforeMove: _beforeImapMove(client, payload, undo),
     );
+  }
+
+  /// What a move with [payload] does to the mail it finds by Message-ID
+  /// before the MOVE ([_retryImapMoveByMessageId]): drop the snooze flags,
+  /// tag an archived mail `$NotJunk`. Null when neither applies.
+  Future<void> Function(imap.MessageSequence)? _beforeImapMove(
+    imap.ImapClient client,
+    Map<String, dynamic> payload,
+    _ImapUndoJournal undo,
+  ) {
+    final clearSnooze = payload['clearSnooze'] == true;
+    final notJunk = payload[notJunkPayloadKey] == true;
+    if (!clearSnooze && !notJunk) return null;
+    return (s) async {
+      if (clearSnooze) await _removeImapSnoozeFlags(client, s, undo: undo);
+      if (notJunk) await _tagImapNotJunk(client, s);
+    };
   }
 
   /// The Message-ID of local email row [emailId], or null.
@@ -1186,6 +1212,9 @@ extension _FlushImap on EmailRepositoryImpl {
         if (payload['clearSnooze'] == true) {
           await _removeImapSnoozeFlags(client, seq, undo: undo);
         }
+        if (payload[notJunkPayloadKey] == true) {
+          await _tagImapNotJunk(client, seq);
+        }
         if (dest == mailboxPath) {
           // The mail is in the destination already: another client moved it
           // there, and the carry-over pointed the move at it (#1327).
@@ -1225,9 +1254,7 @@ extension _FlushImap on EmailRepositoryImpl {
           destMailboxPath: dest,
           messageId: payload['messageId'] as String?,
           movedNothing: movedNothing,
-          beforeMove: payload['clearSnooze'] == true
-              ? (s) => _removeImapSnoozeFlags(client, s, undo: undo)
-              : null,
+          beforeMove: _beforeImapMove(client, payload, undo),
         );
       case 'delete':
         if (!await _uidIsThere(client, seq)) {
@@ -1332,6 +1359,30 @@ extension _FlushImap on EmailRepositoryImpl {
           uid: uid,
           mailboxPath: mailboxPath,
         );
+    }
+  }
+
+  /// Adds `$NotJunk` to [seq] in the selected folder before an archive
+  /// move ([notJunkPayloadKey]), so a spam filter that learns from the
+  /// keyword (Stalwart) takes it as ham.
+  /// Best effort: a server that keeps no custom keywords refuses it, and the
+  /// move goes ahead without; only a lost connection ends the change. Not
+  /// taken back when the move fails: the next try sets it again, and
+  /// removing it teaches the filter nothing.
+  Future<void> _tagImapNotJunk(
+    imap.ImapClient client,
+    imap.MessageSequence seq,
+  ) async {
+    try {
+      await client.uidStore(
+        seq,
+        const [imapNotJunkKeyword],
+        action: imap.StoreAction.add,
+        silent: true,
+      );
+    } catch (e) {
+      if (_isImapConnectionLost(client, e)) rethrow;
+      log('IMAP: $imapNotJunkKeyword not stored, moving without: $e');
     }
   }
 
