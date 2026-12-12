@@ -122,9 +122,15 @@ abstract class MailboxRepository {
   /// when it changes.
   Stream<DateTime?> watchDuplicateSentPromptAfter(String accountId);
 
-  /// Stores the user's answer to that prompt (`duplicateSentPromptAfter`).
-  /// Local to this device, never synced.
+  /// Stores the user's answer to that prompt (`duplicateSentPromptAfter`),
+  /// for [accountId] and its [counterpartAccountIds]: they share the
+  /// server's folders, so the user is asked once. Local to this device,
+  /// never synced.
   Future<void> setDuplicateSentPromptAfter(String accountId, DateTime? at);
+
+  /// The other accounts set up for the same mailbox on the server (the IMAP
+  /// and the JMAP account of one login, `AccountComparison.isComparablePair`).
+  Future<List<String>> counterpartAccountIds(String accountId);
 
   /// The folders of every account whose delete is queued (hidden at once,
   /// SYNC-REDESIGN.md §8 phase 5b): their mail shows nowhere, search

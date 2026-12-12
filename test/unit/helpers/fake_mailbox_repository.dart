@@ -110,6 +110,10 @@ class FakeMailboxRepositoryBase implements MailboxRepository {
   ) async {}
 
   @override
+  Future<List<String>> counterpartAccountIds(String accountId) async =>
+      const [];
+
+  @override
   Future<Mailbox> moveMailbox(
     String accountId,
     String mailboxPath, {
