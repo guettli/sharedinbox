@@ -460,6 +460,16 @@ class MockMailboxRepository extends _i1.Mock implements _i9.MailboxRepository {
       ) as _i6.Future<void>);
 
   @override
+  _i6.Future<List<String>> counterpartAccountIds(String? accountId) =>
+      (super.noSuchMethod(
+        Invocation.method(
+          #counterpartAccountIds,
+          [accountId],
+        ),
+        returnValue: _i6.Future<List<String>>.value(<String>[]),
+      ) as _i6.Future<List<String>>);
+
+  @override
   _i6.Stream<Set<({String accountId, String path})>> observeHiddenFolders() =>
       (super.noSuchMethod(
         Invocation.method(

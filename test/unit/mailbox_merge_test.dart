@@ -33,6 +33,7 @@ typedef _Rig = ({
   AppDatabase db,
   MailboxRepositoryImpl repo,
   RecordingAppLogRepository logs,
+  AccountRepositoryImpl accounts,
 });
 
 /// An account with its server Sent folder [sentPath] and the second Sent
@@ -74,7 +75,7 @@ Future<_Rig> _rig(
           ),
         );
   }
-  return (db: db, repo: repo, logs: logs);
+  return (db: db, repo: repo, logs: logs, accounts: accounts);
 }
 
 Future<List<PendingChangeRow>> _folderDeletes(AppDatabase db) =>
@@ -382,5 +383,42 @@ void main() {
     expect(seen, hasLength(2));
     expect(seen.first, isNull);
     expect(seen.last?.isAtSameMomentAs(at), isTrue);
+  });
+
+  test('duplicate Sent prompt: the answer counts for the counterpart account',
+      () async {
+    final r = await _rig(testImapAccount);
+    // The JMAP account of the same login: asked once for both.
+    await r.accounts.addAccount(
+      const Account(
+        id: 'jmap-1',
+        displayName: 'Alice',
+        email: 'alice@example.com',
+        type: AccountType.jmap,
+        jmapUrl: 'https://imap.example.com/.well-known/jmap',
+      ),
+      'pw',
+    );
+    // Another login on that server: asked on its own.
+    await r.accounts.addAccount(
+      const Account(
+        id: 'jmap-2',
+        displayName: 'Bob',
+        email: 'bob@example.com',
+        type: AccountType.jmap,
+        jmapUrl: 'https://imap.example.com/.well-known/jmap',
+      ),
+      'pw',
+    );
+    expect(await r.repo.counterpartAccountIds('acc-1'), ['jmap-1']);
+
+    final at = DateTime.utc(2026, 12, 26);
+    await r.repo.setDuplicateSentPromptAfter('jmap-1', at);
+
+    Future<DateTime?> after(String id) =>
+        r.repo.watchDuplicateSentPromptAfter(id).first;
+    expect((await after('acc-1'))?.isAtSameMomentAs(at), isTrue);
+    expect((await after('jmap-1'))?.isAtSameMomentAs(at), isTrue);
+    expect(await after('jmap-2'), isNull);
   });
 }

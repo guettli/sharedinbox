@@ -68,4 +68,49 @@ void main() {
       expect(client.selectedMailbox, 'INBOX');
     });
   });
+
+  group('imapTargetPath', () {
+    test('encodes the parents and leaves the leaf for enough_mail', () {
+      final client = SnoozeSpyImapClient();
+      expect(imapTargetPath(client, 'Ordnüng'), 'Ordnüng');
+      expect(
+        imapTargetPath(client, 'Geschäft/Rechnungen'),
+        'Gesch&AOQ-ft/Rechnungen',
+      );
+      expect(
+        imapTargetPath(client, 'Geschäft/Erledigt/Ordnüng'),
+        'Gesch&AOQ-ft/Erledigt/Ordnüng',
+      );
+    });
+
+    test('is what enough_mail turns into the fully encoded wire path', () {
+      // enough_mail sends `Mailbox.encode(arg)` for a MOVE/APPEND/CREATE
+      // target: that must name the same folder as SELECT does.
+      final client = SnoozeSpyImapClient();
+      for (final path in [
+        'INBOX',
+        'Ordnüng',
+        'Geschäft/Rechnungen',
+        'Geschäft/Ordnüng',
+        'A & B/C & D',
+      ]) {
+        expect(
+          imap.Mailbox.encode(imapTargetPath(client, path), '/'),
+          encodeImapMailboxPath(path, '/'),
+          reason: path,
+        );
+      }
+    });
+
+    test('encodes all of it on a UTF8=ACCEPT server (never ENABLEd)', () {
+      final client = SnoozeSpyImapClient();
+      client.serverInfo.capabilities = [
+        const imap.Capability('UTF8=ACCEPT'),
+      ];
+      expect(
+        imapTargetPath(client, 'Geschäft/Ordnüng'),
+        'Gesch&AOQ-ft/Ordn&APw-ng',
+      );
+    });
+  });
 }

@@ -553,7 +553,7 @@ extension _FlushImap on EmailRepositoryImpl {
     try {
       result = await client.uidMove(
         imap.MessageSequence.fromIds(uidOf.values.toList(), isUid: true),
-        targetMailboxPath: dest,
+        targetMailboxPath: imapTargetPath(client, dest),
       );
     } catch (e) {
       return (moved: <PendingChangeRow>{}, error: e, moveSent: true);
@@ -1233,7 +1233,10 @@ extension _FlushImap on EmailRepositoryImpl {
           return;
         }
         final moveSeq = await _state.nextReadSeq();
-        final result = await client.uidMove(seq, targetMailboxPath: dest);
+        final result = await client.uidMove(
+          seq,
+          targetMailboxPath: imapTargetPath(client, dest),
+        );
         final movedNothing = _imapMoveMovedNothing(client, result);
         if (!movedNothing &&
             await _remapEmailAfterImapMove(
@@ -1294,7 +1297,10 @@ extension _FlushImap on EmailRepositoryImpl {
 
         await tag(seq);
         final moveSeq = await _state.nextReadSeq();
-        final snoozeResult = await client.uidMove(seq, targetMailboxPath: dest);
+        final snoozeResult = await client.uidMove(
+          seq,
+          targetMailboxPath: imapTargetPath(client, dest),
+        );
         final movedNothing = _imapMoveMovedNothing(client, snoozeResult);
         if (!movedNothing &&
             await _remapEmailAfterImapMove(
@@ -1325,8 +1331,10 @@ extension _FlushImap on EmailRepositoryImpl {
         final dest = payload['dest'] as String;
         await _removeImapSnoozeFlags(client, seq, undo: undo);
         final moveSeq = await _state.nextReadSeq();
-        final unsnoozeResult =
-            await client.uidMove(seq, targetMailboxPath: dest);
+        final unsnoozeResult = await client.uidMove(
+          seq,
+          targetMailboxPath: imapTargetPath(client, dest),
+        );
         final unsnoozedNothing = _imapMoveMovedNothing(client, unsnoozeResult);
         if (!unsnoozedNothing &&
             await _remapEmailAfterImapMove(
@@ -1666,7 +1674,7 @@ extension _FlushImap on EmailRepositoryImpl {
     final moveSeq = await _state.nextReadSeq();
     final result = await client.uidMove(
       resolvedSeq,
-      targetMailboxPath: destMailboxPath,
+      targetMailboxPath: imapTargetPath(client, destMailboxPath),
     );
     final located = await _remapEmailAfterImapMove(
       client,

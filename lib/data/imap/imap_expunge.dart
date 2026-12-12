@@ -1,5 +1,6 @@
 import 'package:enough_mail/enough_mail.dart' as imap;
 import 'package:sharedinbox/data/imap/imap_errors.dart';
+import 'package:sharedinbox/data/imap/mailbox_path_codec.dart';
 import 'package:sharedinbox/data/imap/message_id_search.dart';
 
 /// Flags [uids] of the selected folder `\Deleted` and expunges exactly them.
@@ -87,7 +88,7 @@ Future<bool> moveToTrashAndExpunge(
   if (trash == null) return false;
   final moved = await client.uidMove(
     imap.MessageSequence.fromIds(uids, isUid: true),
-    targetMailboxPath: trash.encodedPath,
+    targetMailboxPath: imapTargetPath(client, trash.path),
   );
   final copies = <int>{};
   try {

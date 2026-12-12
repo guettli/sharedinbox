@@ -4542,6 +4542,43 @@ void main() {
       expect(warn.message, contains('not synced yet, next try at'));
     });
 
+    test('a move into a subfolder of a non-ASCII parent encodes the parent',
+        () async {
+      final spy = SnoozeSpyImapClient();
+      final r = _makeRepos(imapConnect: (_, __, ___) async => spy);
+      await r.accounts.addAccount(_account, 'pw');
+      await r.db.into(r.db.emails).insert(
+            EmailsCompanion.insert(
+              id: 'acc-1:5',
+              accountId: 'acc-1',
+              mailboxPath: 'Geschäft/Rechnungen',
+              uid: 5,
+              receivedAt: DateTime(2024),
+            ),
+          );
+      await r.db.into(r.db.pendingChanges).insert(
+            PendingChangesCompanion.insert(
+              accountId: 'acc-1',
+              resourceType: 'Email',
+              resourceId: 'acc-1:5',
+              changeType: 'move',
+              payload: jsonEncode({
+                'uid': 5,
+                'mailboxPath': 'INBOX',
+                'dest': 'Geschäft/Rechnungen',
+              }),
+              createdAt: DateTime.now(),
+            ),
+          );
+
+      await r.emails.flushPendingChanges('acc-1', 'pw');
+
+      expect(await unsettledChanges(r.db), isEmpty);
+      // enough_mail encodes the leaf itself: the parent must come encoded,
+      // or `Geschäft` goes on the wire raw.
+      expect(spy.movedToMailbox, 'Gesch&AOQ-ft/Rechnungen');
+    });
+
     test(
       'snooze flush selects src mailbox and moves email to Snoozed',
       () async {

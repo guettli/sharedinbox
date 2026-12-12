@@ -508,7 +508,7 @@ class DraftRepositoryImpl extends DraftRepository {
       await _forgetUidsFromOtherMailbox(account.id, draftsPath);
 
       await _pushTombstonesImap(client, account.id);
-      await _pushDirtyImap(client, account, encodedPath);
+      await _pushDirtyImap(client, account, draftsPath);
       await _pullDraftsImap(client, account.id);
     } finally {
       await closeImapClient(client);
@@ -675,7 +675,7 @@ class DraftRepositoryImpl extends DraftRepository {
 
     final appendResult = await client.appendMessage(
       mime,
-      targetMailboxPath: draftsPath,
+      targetMailboxPath: imapTargetPath(client, draftsPath),
       flags: [r'\Draft'],
     );
     final uidList = appendResult.responseCodeAppendUid?.targetSequence.toList();

@@ -11,6 +11,8 @@ import 'package:sharedinbox/core/models/mailbox.dart' as model;
 import 'package:sharedinbox/core/repositories/account_repository.dart';
 import 'package:sharedinbox/core/repositories/mailbox_repository.dart';
 import 'package:sharedinbox/core/services/app_logger.dart';
+import 'package:sharedinbox/core/sync/account_comparison.dart'
+    show AccountComparison;
 import 'package:sharedinbox/core/utils/logger.dart';
 import 'package:sharedinbox/data/db/database.dart';
 import 'package:sharedinbox/data/db/mailbox_fold.dart';
@@ -2572,8 +2574,19 @@ class MailboxRepositoryImpl implements MailboxRepository {
     String accountId,
     DateTime? at,
   ) async {
-    await (_db.update(_db.accounts)..where((t) => t.id.equals(accountId)))
+    final ids = [accountId, ...await counterpartAccountIds(accountId)];
+    await (_db.update(_db.accounts)..where((t) => t.id.isIn(ids)))
         .write(AccountsCompanion(duplicateSentPromptAfter: Value(at)));
+  }
+
+  @override
+  Future<List<String>> counterpartAccountIds(String accountId) async {
+    final self = await _accounts.getAccount(accountId);
+    if (self == null) return const [];
+    final all = await _accounts.observeAccounts().first;
+    return [
+      for (final other in AccountComparison.counterpartsOf(self, all)) other.id,
+    ];
   }
 
   /// How many mails the user saw in [row] when agreeing to delete them with

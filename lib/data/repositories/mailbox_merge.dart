@@ -28,7 +28,7 @@ Future<int> imapMoveAllMail(
   await client.selectMailboxByPath(encodeImapMailboxPath(from, separator));
   final found = await client.uidSearchMessages(searchCriteria: 'ALL');
   final uids = found.matchingSequence?.toList() ?? const <int>[];
-  final target = imapMoveTargetPath(client, into);
+  final target = imapTargetPath(client, into);
   for (var i = 0; i < uids.length; i += mergeMoveBatch) {
     await client.uidMove(
       imap.MessageSequence.fromIds(

@@ -557,7 +557,7 @@ extension _FlushMailbox on EmailRepositoryImpl {
       throw MailboxOpRefused('a folder named "$name" already exists');
     }
     try {
-      await client.createMailbox(target);
+      await client.createMailbox(imapTargetPath(client, target));
     } catch (e) {
       if (!client.isConnected || isImapConnectionLost(e)) rethrow;
       if (exists(await client.listMailboxes(recursive: true))) {
@@ -608,7 +608,10 @@ extension _FlushMailbox on EmailRepositoryImpl {
     if (row.attempts > 0 && await done()) return;
     try {
       // IMAP RENAME's second argument is the full destination path.
-      await client.renameMailbox(imapMailboxFor(from, separator), to);
+      await client.renameMailbox(
+        imapMailboxFor(from, separator),
+        imapTargetPath(client, to),
+      );
     } catch (e) {
       if (!client.isConnected || isImapConnectionLost(e)) rethrow;
       final list = await client.listMailboxes(recursive: true);
