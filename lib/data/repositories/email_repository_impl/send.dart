@@ -538,7 +538,7 @@ extension _Send on EmailRepositoryImpl {
         final createStopwatch = Stopwatch()..start();
         try {
           await imapClient
-              .createMailbox(sentPath)
+              .createMailbox(imapTargetPath(imapClient, sentPath))
               .timeout(_sendOperationTimeout);
         } on TimeoutException catch (e) {
           throw _wrapPhaseError(
@@ -557,7 +557,7 @@ extension _Send on EmailRepositoryImpl {
         imapEndpoint,
         () => imapClient.appendMessage(
           mimeMessage,
-          targetMailboxPath: sentPath,
+          targetMailboxPath: imapTargetPath(imapClient, sentPath),
           flags: [r'\Seen'],
           responseTimeout: _sendOperationTimeout,
         ),
