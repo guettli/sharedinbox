@@ -557,7 +557,13 @@ extension _FlushMailbox on EmailRepositoryImpl {
       throw MailboxOpRefused('a folder named "$name" already exists');
     }
     try {
-      await client.createMailbox(imapTargetPath(client, target));
+      // With its special-use attribute where the server takes one: other
+      // clients then know the Archive as the Archive too.
+      await createImapFolder(
+        client,
+        imapTargetPath(client, target),
+        role: role,
+      );
     } catch (e) {
       if (!client.isConnected || isImapConnectionLost(e)) rethrow;
       if (exists(await client.listMailboxes(recursive: true))) {

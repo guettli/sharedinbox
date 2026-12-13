@@ -43,6 +43,7 @@ import 'package:sharedinbox/data/db/like_escape.dart';
 import 'package:sharedinbox/data/db/mailbox_fold.dart';
 import 'package:sharedinbox/data/imap/header_mail_address.dart';
 import 'package:sharedinbox/data/imap/imap_client_factory.dart';
+import 'package:sharedinbox/data/imap/imap_create_folder.dart';
 import 'package:sharedinbox/data/imap/imap_errors.dart';
 import 'package:sharedinbox/data/imap/imap_expunge.dart';
 import 'package:sharedinbox/data/imap/mailbox_id_status.dart';

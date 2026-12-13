@@ -21,7 +21,8 @@ import 'package:sharedinbox/data/repositories/mailbox_state_writer.dart';
 
 import 'account_repository_impl_test.dart' show MapSecureStorage;
 import 'db_test_helper.dart';
-import 'fake_imap.dart' show SnoozeSpyImapClient, fakeMailbox;
+import 'fake_imap.dart'
+    show SnoozeSpyImapClient, SpecialUseImapClient, fakeMailbox;
 import 'recording_app_log_repository.dart';
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -218,6 +219,46 @@ Map<String, dynamic> _setNotCreated(String type, String? description) => {
         ],
       ],
     };
+
+/// A `Mailbox/set` answer that updated [id].
+Map<String, dynamic> _setUpdated(String id) => {
+      'sessionState': 'sess1',
+      'methodResponses': [
+        [
+          'Mailbox/set',
+          {
+            'accountId': 'acct1',
+            'updated': {id: null},
+          },
+          '0',
+        ],
+      ],
+    };
+
+/// A `Mailbox/set` answer that did not update [id].
+Map<String, dynamic> _setNotUpdated(String id, String type) => {
+      'sessionState': 'sess1',
+      'methodResponses': [
+        [
+          'Mailbox/set',
+          {
+            'accountId': 'acct1',
+            'notUpdated': {
+              id: {'type': type},
+            },
+          },
+          '0',
+        ],
+      ],
+    };
+
+/// The `update` map of the Mailbox/set in request [body].
+Map<String, dynamic> _updateArgs(String body) {
+  final call =
+      ((jsonDecode(body) as Map)['methodCalls'] as List).single as List;
+  expect(call[0], 'Mailbox/set');
+  return (call[1] as Map<String, dynamic>)['update'] as Map<String, dynamic>;
+}
 
 /// The method of the single call in JMAP request [body].
 String _method(String body) =>
@@ -508,6 +549,9 @@ void main() {
                     {'id': 'b', 'name': '2026', 'parentId': 'a'},
                   ],
                 ),
+                // The role-less "Archive" gets the archive role on the
+                // server.
+                _setUpdated('a'),
                 _mailboxChangesResponse(
                   oldState: 'st1',
                   newState: 'st2',
@@ -841,6 +885,46 @@ void main() {
               .getSingle();
           expect(row.isLocal, isFalse);
           expect(row.srvName, 'Archive');
+          expect(await _unsettled(r.db), isEmpty);
+        },
+      );
+
+      test(
+        'IMAP: a role folder is created with its special-use attribute where '
+        'the server takes one (RFC 6154 CREATE-SPECIAL-USE)',
+        () async {
+          final spy = SpecialUseImapClient();
+          final r = _makeRepos(imapConnect: (_, __, ___) async => spy);
+          await r.accounts.addAccount(_account, 'pw');
+
+          await r.mailboxes
+              .createMailboxWithRole('acc-1', 'Archive', 'archive');
+          await _flush(r, 'acc-1', imapConnect: (_, __, ___) async => spy);
+
+          expect(spy.rawCommands, [r'CREATE "Archive" USE (\Archive)']);
+          expect(spy.createdMailbox, isNull);
+          final row = await (r.db.select(r.db.mailboxes)
+                ..where((t) => t.path.equals('Archive')))
+              .getSingle();
+          expect(row.isLocal, isFalse);
+          expect(row.role, 'archive');
+          expect(await _unsettled(r.db), isEmpty);
+        },
+      );
+
+      test(
+        'IMAP: a server that refuses the USE form gets a plain CREATE',
+        () async {
+          final spy = SpecialUseImapClient(refuseRaw: true);
+          final r = _makeRepos(imapConnect: (_, __, ___) async => spy);
+          await r.accounts.addAccount(_account, 'pw');
+
+          await r.mailboxes
+              .createMailboxWithRole('acc-1', 'Archive', 'archive');
+          await _flush(r, 'acc-1', imapConnect: (_, __, ___) async => spy);
+
+          expect(spy.rawCommands, hasLength(1));
+          expect(spy.createdMailbox, 'Archive');
           expect(await _unsettled(r.db), isEmpty);
         },
       );
@@ -1814,6 +1898,271 @@ void main() {
 
         final found = await r.mailboxes.findMailboxByRole('jmap-1', 'archive');
         expect(found?.path, 'mbx-new');
+      });
+    });
+
+    group('syncMailboxes JMAP: an Archive known by its name only', () {
+      Map<String, dynamic> box(String id, String name, {String? role}) => {
+            'id': id,
+            'name': name,
+            if (role != null) 'role': role,
+            'unreadEmails': 0,
+            'totalEmails': 0,
+          };
+
+      test('gets the archive role on the server, once', () async {
+        final requests = <String>[];
+        final logs = _RecordingAppLogRepository();
+        final r = _makeRepos(
+          appLogger: AppLogger(logs),
+          httpClient: _mockJmap(
+            requests: requests,
+            apiResponses: [
+              _mailboxGetResponse(
+                state: 'st1',
+                list: [
+                  box('mbx-inbox', 'Inbox', role: 'inbox'),
+                  box('mbx-arch', 'Archive'),
+                ],
+              ),
+              _setUpdated('mbx-arch'),
+              // The next sync: the server reports the Archive changed (new
+              // counts), still without the role.
+              _mailboxChangesResponse(
+                oldState: 'st1',
+                newState: 'st2',
+                updated: ['mbx-arch'],
+              ),
+              _mailboxGetResponse(
+                state: 'st2',
+                list: [box('mbx-arch', 'Archive')],
+              ),
+            ],
+          ),
+        );
+        await r.accounts.addAccount(_jmapAccount, 'pw');
+
+        await r.mailboxes.syncMailboxes('jmap-1');
+
+        expect(requests, hasLength(2));
+        expect(_updateArgs(requests[1]), {
+          'mbx-arch': {'role': 'archive'},
+        });
+        expect(
+          (await r.mailboxes.findMailboxByRole('jmap-1', 'archive'))?.path,
+          'mbx-arch',
+        );
+        expect(
+          logs.entries,
+          contains(
+            (
+              level: AppLogLevel.info,
+              event: 'mailbox.archive_role_set',
+              mailboxPath: 'mbx-arch',
+            ),
+          ),
+        );
+
+        // Not on every sync: asked once.
+        await r.mailboxes.syncMailboxes('jmap-1');
+
+        expect(requests.map(_method).toList(), [
+          'Mailbox/get',
+          'Mailbox/set',
+          'Mailbox/changes',
+          'Mailbox/get',
+        ]);
+      });
+
+      test('a refusal is logged, the sync goes on and it is not asked again',
+          () async {
+        final requests = <String>[];
+        final logs = _RecordingAppLogRepository();
+        final r = _makeRepos(
+          appLogger: AppLogger(logs),
+          httpClient: _mockJmap(
+            requests: requests,
+            apiResponses: [
+              _mailboxGetResponse(
+                state: 'st1',
+                list: [box('mbx-arch', 'Archive')],
+              ),
+              _setNotUpdated('mbx-arch', 'invalidProperties'),
+              _mailboxChangesResponse(
+                oldState: 'st1',
+                newState: 'st2',
+                updated: ['mbx-arch'],
+              ),
+              _mailboxGetResponse(
+                state: 'st2',
+                list: [box('mbx-arch', 'Archive')],
+              ),
+            ],
+          ),
+        );
+        await r.accounts.addAccount(_jmapAccount, 'pw');
+
+        await r.mailboxes.syncMailboxes('jmap-1');
+        await r.mailboxes.syncMailboxes('jmap-1');
+
+        expect(requests.map(_method).toList(), [
+          'Mailbox/get',
+          'Mailbox/set',
+          'Mailbox/changes',
+          'Mailbox/get',
+        ]);
+        // The app still treats it as the Archive.
+        expect(
+          (await r.mailboxes.findMailboxByRole('jmap-1', 'archive'))?.path,
+          'mbx-arch',
+        );
+        expect(
+          logs.entries,
+          contains(
+            (
+              level: AppLogLevel.warn,
+              event: 'mailbox.archive_role_failed',
+              mailboxPath: 'mbx-arch',
+            ),
+          ),
+        );
+        final states = await r.db.select(r.db.syncStates).get();
+        expect(
+          states.singleWhere((s) => s.resourceType == 'Mailbox').state,
+          'st2',
+        );
+      });
+
+      test('an error answer does not fail the sync', () async {
+        final requests = <String>[];
+        final r = _makeRepos(
+          httpClient: _mockJmap(
+            requests: requests,
+            apiResponses: [
+              _mailboxGetResponse(
+                state: 'st1',
+                list: [box('mbx-arch', 'Archive')],
+              ),
+              {
+                'sessionState': 'sess1',
+                'methodResponses': [
+                  [
+                    'error',
+                    {'type': 'serverFail'},
+                    '0',
+                  ],
+                ],
+              },
+            ],
+          ),
+        );
+        await r.accounts.addAccount(_jmapAccount, 'pw');
+
+        await r.mailboxes.syncMailboxes('jmap-1');
+
+        expect(requests.map(_method).toList(), ['Mailbox/get', 'Mailbox/set']);
+        final states = await r.db.select(r.db.syncStates).get();
+        expect(
+          states.singleWhere((s) => s.resourceType == 'Mailbox').state,
+          'st1',
+        );
+      });
+
+      test('not when another server folder has the archive role', () async {
+        final requests = <String>[];
+        final r = _makeRepos(
+          httpClient: _mockJmap(
+            requests: requests,
+            apiResponses: [
+              _mailboxGetResponse(
+                state: 'st1',
+                list: [
+                  box('mbx-archiv', 'Archiv', role: 'archive'),
+                  box('mbx-arch', 'Archive'),
+                ],
+              ),
+            ],
+          ),
+        );
+        await r.accounts.addAccount(_jmapAccount, 'pw');
+
+        await r.mailboxes.syncMailboxes('jmap-1');
+
+        expect(requests.map(_method).toList(), ['Mailbox/get']);
+      });
+
+      test('not for a subfolder called Archive', () async {
+        final requests = <String>[];
+        final r = _makeRepos(
+          httpClient: _mockJmap(
+            requests: requests,
+            apiResponses: [
+              _mailboxGetResponse(
+                state: 'st1',
+                list: [
+                  box('mbx-work', 'Work'),
+                  {...box('mbx-arch', 'Archive'), 'parentId': 'mbx-work'},
+                ],
+              ),
+            ],
+          ),
+        );
+        await r.accounts.addAccount(_jmapAccount, 'pw');
+
+        await r.mailboxes.syncMailboxes('jmap-1');
+
+        expect(requests.map(_method).toList(), ['Mailbox/get']);
+      });
+
+      test('not for the other roles guessed by name', () async {
+        final requests = <String>[];
+        final r = _makeRepos(
+          httpClient: _mockJmap(
+            requests: requests,
+            apiResponses: [
+              _mailboxGetResponse(
+                state: 'st1',
+                list: [
+                  box('mbx-trash', 'Trash'),
+                  box('mbx-sent', 'Sent'),
+                  box('mbx-drafts', 'Drafts'),
+                  box('mbx-junk', 'Junk'),
+                ],
+              ),
+            ],
+          ),
+        );
+        await r.accounts.addAccount(_jmapAccount, 'pw');
+
+        await r.mailboxes.syncMailboxes('jmap-1');
+
+        expect(requests.map(_method).toList(), ['Mailbox/get']);
+        expect(
+          (await r.mailboxes.findMailboxByRole('jmap-1', 'trash'))?.path,
+          'mbx-trash',
+        );
+      });
+
+      test('not while a rename of the folder is queued', () async {
+        final requests = <String>[];
+        final r = _makeRepos(
+          httpClient: _mockJmap(
+            requests: requests,
+            apiResponses: [
+              _mailboxGetResponse(
+                state: 'st1',
+                list: [box('mbx-arch', 'Archive')],
+              ),
+            ],
+          ),
+        );
+        await r.accounts.addAccount(_jmapAccount, 'pw');
+        await _seedMailbox(r.db, 'jmap-1', 'mbx-arch', 'Archive');
+        await r.mailboxes.renameMailbox('jmap-1', 'mbx-arch', 'Old mail');
+
+        await r.mailboxes.syncMailboxes('jmap-1');
+
+        expect(requests.map(_method).toList(), ['Mailbox/get']);
       });
     });
 

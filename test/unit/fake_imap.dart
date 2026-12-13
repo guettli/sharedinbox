@@ -1,5 +1,8 @@
 import 'package:enough_mail/enough_mail.dart' as imap;
-// ignore: implementation_imports
+// ignore_for_file: implementation_imports
+import 'package:enough_mail/src/private/imap/command.dart' show Command;
+import 'package:enough_mail/src/private/imap/response_parser.dart'
+    show ResponseParser;
 import 'package:enough_mail/src/private/util/client_base.dart'
     show ConnectionInfo;
 
@@ -338,6 +341,35 @@ class SnoozeSpyImapClient extends FakeImapClient
       ],
       null,
     );
+  }
+}
+
+/// [SnoozeSpyImapClient] of a server that advertises CREATE-SPECIAL-USE
+/// (RFC 6154), as Stalwart does: the raw commands enough_mail cannot send
+/// itself (`CREATE … USE (…)`) are recorded in [rawCommands] and answered
+/// OK, or with a tagged `NO` when [refuseRaw].
+class SpecialUseImapClient extends SnoozeSpyImapClient {
+  SpecialUseImapClient({this.refuseRaw = false}) {
+    serverInfo.capabilities = [const imap.Capability('CREATE-SPECIAL-USE')];
+  }
+
+  final bool refuseRaw;
+
+  /// Every command sent through `sendCommand`, as written on the wire
+  /// (without the tag).
+  final List<String> rawCommands = [];
+
+  @override
+  Future<T> sendCommand<T>(
+    Command command,
+    ResponseParser<T> parser, {
+    bool returnCompleter = true,
+  }) async {
+    rawCommands.add(command.commandText);
+    if (refuseRaw) {
+      throw imap.ImapException(this, 'NO [CANNOT] not supported here');
+    }
+    return true as T;
   }
 }
 
