@@ -15,7 +15,7 @@ void main() {
 
         await createImapFolder(client, 'Archive', role: 'archive');
 
-        expect(client.rawCommands, [r'CREATE "Archive" USE (\Archive)']);
+        expect(client.rawCommands, [r'CREATE "Archive" (USE (\Archive))']);
         expect(client.createdMailbox, isNull);
       },
     );
@@ -31,7 +31,7 @@ void main() {
       );
 
       expect(client.rawCommands, [
-        r'CREATE "Gesch&AOQ-ft/R&APw-ckblick" USE (\Archive)',
+        r'CREATE "Gesch&AOQ-ft/R&APw-ckblick" (USE (\Archive))',
       ]);
     });
 
@@ -58,7 +58,7 @@ void main() {
 
       await createImapFolder(client, 'Archive', role: 'archive');
 
-      expect(client.rawCommands, [r'CREATE "Archive" USE (\Archive)']);
+      expect(client.rawCommands, [r'CREATE "Archive" (USE (\Archive))']);
       expect(client.createdMailbox, 'Archive');
     });
 

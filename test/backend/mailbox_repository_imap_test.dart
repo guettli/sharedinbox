@@ -206,6 +206,42 @@ void main() {
     }
   });
 
+  // Stalwart advertises CREATE-SPECIAL-USE: the Archive the app creates is
+  // the Archive for the server and every other client too (RFC 6154).
+  test('a created Archive carries the \\Archive special-use flag', () async {
+    final r = makeRepo();
+    await r.accounts.addAccount(account, user.password);
+
+    Future<void> dropArchive() async {
+      await r.mailboxes.syncMailboxes('test');
+      final all = await r.mailboxes.observeMailboxes('test').first;
+      for (final m in all.where(
+        (m) => m.role == 'archive' || m.name.toLowerCase() == 'archive',
+      )) {
+        await r.mailboxes.deleteMailbox('test', m.path, removeEmails: true);
+      }
+      await flush(r);
+    }
+
+    await dropArchive();
+    try {
+      final archive =
+          await r.mailboxes.createMailboxWithRole('test', 'Archive', 'archive');
+      await flush(r);
+
+      final client = await connectImap(env: env, user: user);
+      try {
+        final listed = await client.listMailboxes(recursive: true);
+        final box = listed.singleWhere((m) => m.path == archive.path);
+        expect(box.isArchive, isTrue, reason: 'flags: ${box.flags}');
+      } finally {
+        await client.logout();
+      }
+    } finally {
+      await dropArchive();
+    }
+  });
+
   test('deleteMailbox removes an IMAP folder that still contains mail',
       () async {
     final r = makeRepo();

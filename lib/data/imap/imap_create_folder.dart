@@ -5,7 +5,7 @@ import 'package:enough_mail/src/private/imap/imap_response.dart';
 import 'package:enough_mail/src/private/imap/response_parser.dart';
 import 'package:sharedinbox/data/imap/imap_errors.dart';
 
-/// The capability of a server that takes `CREATE … USE (…)` (RFC 6154 §3).
+/// The capability of a server that takes `CREATE … (USE (…))` (RFC 6154 §3).
 const createSpecialUseCapability = 'CREATE-SPECIAL-USE';
 
 /// The RFC 6154 special-use attribute of the app's folder [role], or null
@@ -21,7 +21,7 @@ String? imapSpecialUseOf(String? role) => switch (role) {
 
 /// `CREATE` of the folder at [path] (as `imapTargetPath` gives it) over
 /// [client]. A folder of a [role] with a special-use attribute goes with
-/// `USE (\Archive)` & co. (RFC 6154 §5.2) when the server advertises
+/// `(USE (\Archive))` & co. (RFC 6154 §3, §5.2) when the server advertises
 /// [createSpecialUseCapability], so the server and every other client know
 /// it as that folder, not only this app by its name. enough_mail has no
 /// such form: the raw command goes out. A server that refuses it (`NO`,
@@ -36,7 +36,7 @@ Future<void> createImapFolder(
     try {
       await client.sendCommand<bool>(
         Command(
-          'CREATE ${_quotedWirePath(client, path)} USE ($use)',
+          'CREATE ${_quotedWirePath(client, path)} (USE ($use))',
           writeTimeout: client.defaultWriteTimeout,
           responseTimeout: client.defaultResponseTimeout,
         ),

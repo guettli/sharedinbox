@@ -346,7 +346,7 @@ class SnoozeSpyImapClient extends FakeImapClient
 
 /// [SnoozeSpyImapClient] of a server that advertises CREATE-SPECIAL-USE
 /// (RFC 6154), as Stalwart does: the raw commands enough_mail cannot send
-/// itself (`CREATE … USE (…)`) are recorded in [rawCommands] and answered
+/// itself (`CREATE … (USE (…))`) are recorded in [rawCommands] and answered
 /// OK, or with a tagged `NO` when [refuseRaw].
 class SpecialUseImapClient extends SnoozeSpyImapClient {
   SpecialUseImapClient({this.refuseRaw = false}) {

@@ -73,6 +73,8 @@ http.Client _mockJmap({
     requests?.add(req.body);
     final resp = apiResponses[callIndex % apiResponses.length];
     callIndex++;
+    // A lost connection instead of an answer.
+    if (resp['throw'] == true) throw http.ClientException('connection lost');
     return http.Response(jsonEncode(resp), 200);
   });
 }
@@ -251,6 +253,47 @@ Map<String, dynamic> _setNotUpdated(String id, String type) => {
         ],
       ],
     };
+
+/// A `Mailbox/changes` answer with no changes from [state], and the full
+/// folder list (in [state]) a `Mailbox/get` in the same request gives.
+Map<String, dynamic> _changesWithListing({
+  required String state,
+  required List<Map<String, dynamic>> list,
+}) =>
+    {
+      'sessionState': 'sess1',
+      'methodResponses': [
+        [
+          'Mailbox/changes',
+          {
+            'accountId': 'acct1',
+            'oldState': state,
+            'newState': state,
+            'hasMoreChanges': false,
+            'created': <String>[],
+            'updated': <String>[],
+            'destroyed': <String>[],
+          },
+          '0',
+        ],
+        [
+          'Mailbox/get',
+          {'accountId': 'acct1', 'state': state, 'list': list},
+          '1',
+        ],
+      ],
+    };
+
+/// The methods of the calls in JMAP request [body], joined by `+`.
+String _methods(String body) => [
+      for (final call in (jsonDecode(body) as Map)['methodCalls'] as List)
+        (call as List)[0] as String,
+    ].join('+');
+
+/// The arguments of the single call in JMAP request [body].
+Map<String, dynamic> _args(String body) =>
+    ((((jsonDecode(body) as Map)['methodCalls'] as List).single as List)[1]
+        as Map<String, dynamic>);
 
 /// The `update` map of the Mailbox/set in request [body].
 Map<String, dynamic> _updateArgs(String body) {
@@ -488,8 +531,11 @@ void main() {
         expect(mailboxes.map((m) => m.name).toSet(), {'Inbox', 'Sent'});
         expect(mailboxes.firstWhere((m) => m.name == 'Inbox').unreadCount, 3);
 
-        // state persisted in sync_state
-        final state = await r.db.select(r.db.syncStates).get();
+        // state persisted in sync_state (next to the Archive check:
+        // `archiveRoleKey`)
+        final state = await (r.db.select(r.db.syncStates)
+              ..where((t) => t.resourceType.equals('Mailbox')))
+            .get();
         expect(state, hasLength(1));
         expect(state.first.state, 'st1');
       });
@@ -901,7 +947,7 @@ void main() {
               .createMailboxWithRole('acc-1', 'Archive', 'archive');
           await _flush(r, 'acc-1', imapConnect: (_, __, ___) async => spy);
 
-          expect(spy.rawCommands, [r'CREATE "Archive" USE (\Archive)']);
+          expect(spy.rawCommands, [r'CREATE "Archive" (USE (\Archive))']);
           expect(spy.createdMailbox, isNull);
           final row = await (r.db.select(r.db.mailboxes)
                 ..where((t) => t.path.equals('Archive')))
@@ -1948,6 +1994,8 @@ void main() {
         expect(_updateArgs(requests[1]), {
           'mbx-arch': {'role': 'archive'},
         });
+        // Only if the folders are still as the listing read them.
+        expect(_args(requests[1])['ifInState'], 'st1');
         expect(
           (await r.mailboxes.findMailboxByRole('jmap-1', 'archive'))?.path,
           'mbx-arch',
@@ -2033,7 +2081,9 @@ void main() {
         );
       });
 
-      test('an error answer does not fail the sync', () async {
+      test(
+          'an error answer (stateMismatch) does not fail the sync, and the '
+          'next sync asks again', () async {
         final requests = <String>[];
         final r = _makeRepos(
           httpClient: _mockJmap(
@@ -2048,11 +2098,18 @@ void main() {
                 'methodResponses': [
                   [
                     'error',
-                    {'type': 'serverFail'},
+                    {'type': 'stateMismatch'},
                     '0',
                   ],
                 ],
               },
+              // The next sync reads the folder list again with its changes.
+              _changesWithListing(
+                state: 'st2',
+                list: [box('mbx-arch', 'Archive')],
+              ),
+              _setUpdated('mbx-arch'),
+              _mailboxChangesResponse(oldState: 'st2', newState: 'st2'),
             ],
           ),
         );
@@ -2060,12 +2117,183 @@ void main() {
 
         await r.mailboxes.syncMailboxes('jmap-1');
 
-        expect(requests.map(_method).toList(), ['Mailbox/get', 'Mailbox/set']);
+        expect(requests.map(_methods).toList(), ['Mailbox/get', 'Mailbox/set']);
         final states = await r.db.select(r.db.syncStates).get();
         expect(
           states.singleWhere((s) => s.resourceType == 'Mailbox').state,
           'st1',
         );
+
+        await r.mailboxes.syncMailboxes('jmap-1');
+        // Answered: the third sync neither reads the list nor asks.
+        await r.mailboxes.syncMailboxes('jmap-1');
+
+        expect(requests.map(_methods).toList(), [
+          'Mailbox/get',
+          'Mailbox/set',
+          'Mailbox/changes+Mailbox/get',
+          'Mailbox/set',
+          'Mailbox/changes',
+        ]);
+        expect(_args(requests[3])['ifInState'], 'st2');
+      });
+
+      test('a lost connection during the ask: the next sync asks again',
+          () async {
+        final requests = <String>[];
+        final r = _makeRepos(
+          httpClient: _mockJmap(
+            requests: requests,
+            apiResponses: [
+              _mailboxGetResponse(
+                state: 'st1',
+                list: [box('mbx-arch', 'Archive')],
+              ),
+              {'throw': true},
+              _changesWithListing(
+                state: 'st1',
+                list: [box('mbx-arch', 'Archive')],
+              ),
+              _setUpdated('mbx-arch'),
+            ],
+          ),
+        );
+        await r.accounts.addAccount(_jmapAccount, 'pw');
+
+        await r.mailboxes.syncMailboxes('jmap-1');
+        expect(
+          (await r.mailboxes.findMailboxByRole('jmap-1', 'archive'))?.path,
+          'mbx-arch',
+        );
+        await r.mailboxes.syncMailboxes('jmap-1');
+
+        expect(requests.map(_methods).toList(), [
+          'Mailbox/get',
+          'Mailbox/set',
+          'Mailbox/changes+Mailbox/get',
+          'Mailbox/set',
+        ]);
+        expect(_updateArgs(requests[3]), {
+          'mbx-arch': {'role': 'archive'},
+        });
+      });
+
+      group('an account synced before (incremental sync)', () {
+        Future<_Repos> existing(
+          List<String> requests,
+          List<Map<String, dynamic>> apiResponses,
+        ) async {
+          final r = _makeRepos(
+            httpClient: _mockJmap(
+              requests: requests,
+              apiResponses: apiResponses,
+            ),
+          );
+          await r.accounts.addAccount(_jmapAccount, 'pw');
+          // Cached by an earlier version: the Archive by its name.
+          await r.db.into(r.db.mailboxes).insert(
+                MailboxesCompanion.insert(
+                  id: 'jmap-1:mbx-arch',
+                  accountId: 'jmap-1',
+                  path: 'mbx-arch',
+                  name: 'Archive',
+                  srvName: const Value('Archive'),
+                  role: const Value('archive'),
+                ),
+              );
+          await r.db.into(r.db.syncStates).insertOnConflictUpdate(
+                SyncStatesCompanion.insert(
+                  accountId: 'jmap-1',
+                  resourceType: 'Mailbox',
+                  state: 'st1',
+                  syncedAt: DateTime.now(),
+                ),
+              );
+          return r;
+        }
+
+        test('an unchanged Archive gets the role on the server, once',
+            () async {
+          final requests = <String>[];
+          final r = await existing(requests, [
+            _changesWithListing(
+              state: 'st1',
+              list: [
+                box('mbx-inbox', 'Inbox', role: 'inbox'),
+                box('mbx-arch', 'Archive'),
+              ],
+            ),
+            _setUpdated('mbx-arch'),
+            _mailboxChangesResponse(oldState: 'st1', newState: 'st1'),
+          ]);
+
+          await r.mailboxes.syncMailboxes('jmap-1');
+          await r.mailboxes.syncMailboxes('jmap-1');
+
+          expect(requests.map(_methods).toList(), [
+            'Mailbox/changes+Mailbox/get',
+            'Mailbox/set',
+            'Mailbox/changes',
+          ]);
+          expect(_updateArgs(requests[1]), {
+            'mbx-arch': {'role': 'archive'},
+          });
+          expect(_args(requests[1])['ifInState'], 'st1');
+        });
+
+        test('not when another folder has the role on the server', () async {
+          final requests = <String>[];
+          final r = await existing(requests, [
+            _changesWithListing(
+              state: 'st1',
+              list: [
+                box('mbx-old', 'Old', role: 'archive'),
+                box('mbx-arch', 'Archive'),
+              ],
+            ),
+            _mailboxChangesResponse(oldState: 'st1', newState: 'st1'),
+          ]);
+
+          await r.mailboxes.syncMailboxes('jmap-1');
+          await r.mailboxes.syncMailboxes('jmap-1');
+
+          expect(requests.map(_methods).toList(), [
+            'Mailbox/changes+Mailbox/get',
+            'Mailbox/changes',
+          ]);
+        });
+      });
+
+      test('"Archive" and "archive" side by side: one Archive, "Archive"',
+          () async {
+        final requests = <String>[];
+        final r = _makeRepos(
+          httpClient: _mockJmap(
+            requests: requests,
+            apiResponses: [
+              _mailboxGetResponse(
+                state: 'st1',
+                list: [
+                  box('mbx-a', 'archive'),
+                  box('mbx-b', 'Archive'),
+                ],
+              ),
+              _setUpdated('mbx-b'),
+            ],
+          ),
+        );
+        await r.accounts.addAccount(_jmapAccount, 'pw');
+
+        await r.mailboxes.syncMailboxes('jmap-1');
+
+        final rows = await r.db.select(r.db.mailboxes).get();
+        expect(
+          {for (final row in rows) row.path: row.role},
+          {'mbx-a': null, 'mbx-b': 'archive'},
+        );
+        expect(_updateArgs(requests[1]), {
+          'mbx-b': {'role': 'archive'},
+        });
       });
 
       test('not when another server folder has the archive role', () async {
