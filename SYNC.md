@@ -1160,14 +1160,35 @@ changes the row's `path`, never its id; sync finds rows by `path`.
   parent's path, the separator the account's paths use, the name), on JMAP
   `~new:<random>` (not in the JMAP id alphabet). A name already shown at that level
   is refused at once (`MailboxExistsException`).
+- **Archive role on the server.** A JMAP listing gives a folder without a server role
+  the role its name suggests (`Archive`, also `archive` or `ARCHIVE`; `Sent`, …) when
+  no other folder has it, and to one folder of the batch only (top level first, then
+  the one spelled like `Archive`, then by id). For a top-level Archive that guess is
+  also sent to the server (`Mailbox/set` `update {role: archive}` with `ifInState`,
+  `_sendGuessedArchiveRole`), so the server and other clients (Thunderbird, phone
+  apps) show it as the Archive. The app's own archive logic (#1470's `$NotJunk`) goes
+  by the local role and needs none of this. Kept in `sync_states`
+  `Mailbox:ArchiveRole`: the folders the server answered for (updated or refused:
+  never asked again) and whether the account's folder list was checked. An account
+  synced before, or whose last ask failed (an error, `stateMismatch`, a lost
+  connection), is checked at its next incremental sync: a `Mailbox/get` of all
+  folders (name, role, parent) goes in the `Mailbox/changes` request. Best effort:
+  not a queued change (no user action asked for it, the local row has the role
+  already), skipped while a folder op of the user is queued for it, failures only
+  logged (App Log `mailbox.archive_role_failed`). Only `archive`: Trash, Sent, Drafts
+  and Junk change what the server does with their mail (Stalwart's spam training
+  skips Trash). IMAP cannot relabel a folder (Stalwart's `/private/specialuse`
+  metadata is read-only); the JMAP account of the same login covers it.
 - **Rename.** `renameMailbox` queues a `rename_mailbox` op (payload: the new leaf
   `name`); the folder shows the new name at once (`local_name`), on IMAP also in the
   display path of its subfolders. A newer rename replaces a queued (unclaimed) or
   failed one; renaming back to the server's name with nothing sent queues nothing.
 - **Flush.** At the start of every flush, before the account's mail changes
   (`_flushMailboxOps`, `flush_mailbox.dart`), in queue order. IMAP: `CREATE` (the
-  separator from the parent's path or the server's LIST), `RENAME` (the full new
-  path). JMAP: `Mailbox/set` `create` (with `parentId`, and `role`; a role the server
+  separator from the parent's path or the server's LIST; a role folder with its
+  RFC 6154 attribute, `CREATE "Archive" (USE (\Archive))`, when the server advertises
+  `CREATE-SPECIAL-USE`, and a plain `CREATE` without it or after a `NO`/`BAD` to that
+  form: `createImapFolder`), `RENAME` (the full new path). JMAP: `Mailbox/set` `create` (with `parentId`, and `role`; a role the server
   refuses, such as `snoozed` on Stalwart, is left out) and `update {name}`. An op of a
   folder, or with a parent, that has no server copy yet waits (uncharged). Outcomes:
   - *satisfied*: the folder was listed meanwhile (another client made it, or the

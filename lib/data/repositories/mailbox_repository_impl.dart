@@ -178,6 +178,15 @@ const _locationOpTypesSql = "('move', 'snooze', 'unsnooze', 'delete')";
 /// next listing that leaves them out too removes them.
 const pendingPruneKey = 'Mailbox:PendingPrune';
 
+/// `sync_states` key (per account) of giving the Archive known by its name
+/// the `archive` role on the server ([MailboxRepositoryImpl
+/// ._sendGuessedArchiveRole]): JSON `{"sent": [ids], "checked": bool}`.
+/// `sent`: the mailbox ids the server answered for (updated or refused),
+/// never asked again. `checked`: a full listing was looked at and no ask
+/// is due; while false (or no row: an account synced before this) the next
+/// incremental sync reads the folder list once more.
+const archiveRoleKey = 'Mailbox:ArchiveRole';
+
 /// What a check of one folder a listing left out says about it
 /// ([MailboxRepositoryImpl._prune]).
 enum _FolderCheck { gone, present, unknown }
@@ -793,8 +802,15 @@ class MailboxRepositoryImpl implements MailboxRepository {
       check: (id) => _jmapFolderCheck(jmap, id),
     );
 
-    await _upsertJmapMailboxes(accountId, mailboxes, readSeq: readSeq);
+    final guessedArchive =
+        await _upsertJmapMailboxes(accountId, mailboxes, readSeq: readSeq);
     await _afterListing(accountId, readSeq, trusted: trusted);
+    await _sendGuessedArchiveRole(
+      accountId,
+      jmap,
+      (ids: guessedArchive, state: newState),
+      fullListing: true,
+    );
     // While a folder it left out is kept, no state: the next sync lists in
     // full again, and that listing confirms the absence or not
     // (`Mailbox/changes` would never name the folders it left out).
@@ -814,12 +830,26 @@ class MailboxRepositoryImpl implements MailboxRepository {
   ) async {
     // Before the requests: the counts read below are at least this new.
     final readSeq = await EmailStateWriter(_db).nextReadSeq();
+    // An account whose folders were not looked at for an Archive known by
+    // its name only (synced before, or the last ask failed): the folder
+    // list once more, in the same request ([_sendGuessedArchiveRole]).
+    final archiveCheck = !(await _loadArchiveRole(accountId)).checked;
     final responses = await jmap.call([
       [
         'Mailbox/changes',
         {'accountId': jmap.accountId, 'sinceState': sinceState},
         '0',
       ],
+      if (archiveCheck)
+        [
+          'Mailbox/get',
+          {
+            'accountId': jmap.accountId,
+            'ids': null,
+            'properties': ['name', 'role', 'parentId'],
+          },
+          '1',
+        ],
     ]);
 
     final changes = _responseArgs(responses, 0, 'Mailbox/changes');
@@ -832,13 +862,14 @@ class MailboxRepositoryImpl implements MailboxRepository {
     // ancestors not already cached, so displayPath can be built from real
     // names instead of leaking an opaque parent id into the UI (#605).
     final toFetch = [...created, ...updated];
+    var guessedArchive = const <String>[];
     if (toFetch.isNotEmpty) {
       final fetched = await _fetchJmapMailboxesWithAncestors(
         jmap,
         accountId,
         toFetch,
       );
-      await _upsertJmapMailboxes(
+      guessedArchive = await _upsertJmapMailboxes(
         accountId,
         fetched,
         readSeq: readSeq,
@@ -883,6 +914,14 @@ class MailboxRepositoryImpl implements MailboxRepository {
     }
 
     await _afterListing(accountId, readSeq);
+    final listed =
+        archiveCheck ? _archiveCandidatesOf(accountId, responses) : null;
+    await _sendGuessedArchiveRole(
+      accountId,
+      jmap,
+      listed ?? (ids: guessedArchive, state: newState),
+      fullListing: listed != null,
+    );
     if (inboxDestroyed) {
       await _forgetSyncState(accountId, 'Mailbox');
     } else {
@@ -974,7 +1013,10 @@ class MailboxRepositoryImpl implements MailboxRepository {
 
   /// [readSeq]: the read sequence taken before the requests that returned
   /// [mailboxes], stored with their unread counts (SYNC-REDESIGN.md §7).
-  Future<void> _upsertJmapMailboxes(
+  /// Returns the ids of the top-level folders the server gives no role and
+  /// that got the `archive` role by their name
+  /// ([_sendGuessedArchiveRole]).
+  Future<List<String>> _upsertJmapMailboxes(
     String accountId,
     List<dynamic> mailboxes, {
     required int readSeq,
@@ -1016,6 +1058,23 @@ class MailboxRepositoryImpl implements MailboxRepository {
             !destroyed.contains(r.path))
           r.role!,
     };
+    // A role guessed by name goes to one folder of the batch: "Archive"
+    // and "archive" side by side are not two Archives.
+    final guesses = <String, String>{};
+    for (final m in [...batch]..sort(_compareGuessCandidates)) {
+      final jmapId = m['id'] as String;
+      if (deletedSince.contains(jmapId)) continue;
+      final serverRole = m['role'] as String?;
+      if (serverRole != null && serverRole != 'flagged') continue;
+      final guessed = _fallbackJmapRole(m['name'] as String? ?? jmapId);
+      if (guessed == null ||
+          serverRoles.contains(guessed) ||
+          cachedRoles.contains(guessed)) {
+        continue;
+      }
+      guesses.putIfAbsent(guessed, () => jmapId);
+    }
+    final guessedArchive = <String>[];
     for (final m in batch) {
       final jmapId = m['id'] as String;
       if (deletedSince.contains(jmapId)) continue;
@@ -1027,9 +1086,10 @@ class MailboxRepositoryImpl implements MailboxRepository {
       final serverRole = m['role'] as String?;
       final guessed = _fallbackJmapRole(name);
       final role = (serverRole == 'flagged' ? null : serverRole) ??
-          (serverRoles.contains(guessed) || cachedRoles.contains(guessed)
-              ? null
-              : guessed);
+          (guesses[guessed] == jmapId ? guessed : null);
+      if (serverRole == null && role == 'archive' && m['parentId'] == null) {
+        guessedArchive.add(jmapId);
+      }
       if (m['totalEmails'] is! int || m['unreadEmails'] is! int) {
         // The server omitted the count properties; we fall back to 0 but log it
         // so a folder that shows no real count is discoverable (#498).
@@ -1061,6 +1121,210 @@ class MailboxRepositoryImpl implements MailboxRepository {
     // When a parent's name changes, every descendant's displayPath goes
     // stale: the writer recomputes every one that changed.
     await _writer.rebuildDisplayPaths(accountId);
+    return guessedArchive;
+  }
+
+  /// Which of the folders that may get a role by their name gets it
+  /// first: a top-level one, then one spelled like "Archive" (not all
+  /// lower or upper case), then by id.
+  static int _compareGuessCandidates(
+    Map<String, dynamic> a,
+    Map<String, dynamic> b,
+  ) {
+    int rank(Map<String, dynamic> m) {
+      final name = m['name'] as String? ?? '';
+      final plain = name == name.toLowerCase() || name == name.toUpperCase();
+      return (m['parentId'] == null ? 0 : 2) + (plain ? 1 : 0);
+    }
+
+    final byRank = rank(a).compareTo(rank(b));
+    if (byRank != 0) return byRank;
+    return (a['id'] as String).compareTo(b['id'] as String);
+  }
+
+  /// The Archive known by its name only in the full folder list of the
+  /// `Mailbox/get` (call id `1`) of [responses], with the list's state:
+  /// the top-level folder without a server role that the listing would
+  /// give the `archive` role ([_compareGuessCandidates]), none when a
+  /// folder has the role on the server. Null when the answer has no such
+  /// list (the check stays due).
+  ({List<String> ids, String state})? _archiveCandidatesOf(
+    String accountId,
+    List<dynamic> responses,
+  ) {
+    try {
+      if (responses.length < 2) return null;
+      final result = _responseArgs(responses, 1, 'Mailbox/get');
+      final state = result['state'] as String;
+      final list =
+          (result['list'] as List<dynamic>).cast<Map<String, dynamic>>();
+      if (list.any((m) => m['role'] == 'archive')) {
+        return (ids: const <String>[], state: state);
+      }
+      final candidates = [
+        for (final m in list)
+          if (m['role'] == null &&
+              m['parentId'] == null &&
+              _fallbackJmapRole(m['name'] as String?) == 'archive')
+            m,
+      ]..sort(_compareGuessCandidates);
+      return (
+        ids: [for (final m in candidates.take(1)) m['id'] as String],
+        state: state,
+      );
+    } catch (e) {
+      unawaited(
+        _appLogger?.warn(
+          'mailbox.archive_role_failed',
+          'Reading the folder list to look for an Archive known by its name '
+              'failed: $e',
+          accountId: accountId,
+        ),
+      );
+      return null;
+    }
+  }
+
+  /// Gives the server's top-level folder of [found] (a JMAP mailbox id:
+  /// role-less on the server, called "Archive", "archive" or "ARCHIVE",
+  /// while no other folder has the role) the `archive` role on the server,
+  /// with `Mailbox/set` (`ifInState`: the [found] listing's state): the
+  /// server and every other client (Thunderbird, phone apps) then show it
+  /// as the Archive, not only this app, which knows it by its name.
+  ///
+  /// Only `archive`: the other roles change what the server does with the
+  /// folder's mail (Stalwart's spam training skips Trash). Best effort: a
+  /// failure is logged and the sync goes on. Once per folder
+  /// ([archiveRoleKey]): a folder the server answered for (updated or
+  /// refused) is not asked again; after an error, a state mismatch or a
+  /// lost connection the next sync asks again (setting a role it has
+  /// already changes nothing). Not a queued change: no user action asked
+  /// for it, and the local row has the role already. Not while a folder
+  /// change of the user is queued for it (a rename away from "Archive").
+  /// [fullListing]: [found] comes from the whole folder list, so the
+  /// account is checked when no ask failed.
+  Future<void> _sendGuessedArchiveRole(
+    String accountId,
+    JmapClient jmap,
+    ({List<String> ids, String state}) found, {
+    required bool fullListing,
+  }) async {
+    final record = await _loadArchiveRole(accountId);
+    var checked = record.checked || fullListing;
+    var answered = false;
+    for (final id in found.ids) {
+      if (record.sent.contains(id)) continue;
+      final row = await _writer.rowByPath(accountId, id);
+      if (row == null || row.isLocal || row.role != 'archive') continue;
+      if (await _hasQueuedFolderOp(row.id)) continue;
+      if (await _setArchiveRole(accountId, jmap, row, found.state)) {
+        record.sent.add(id);
+        answered = true;
+      } else {
+        checked = false;
+      }
+      break;
+    }
+    if (checked == record.checked && !answered) return;
+    await _saveSyncState(
+      accountId,
+      archiveRoleKey,
+      jsonEncode({'sent': record.sent.toList(), 'checked': checked}),
+    );
+  }
+
+  Future<({Set<String> sent, bool checked})> _loadArchiveRole(
+    String accountId,
+  ) async {
+    final raw = await _loadSyncState(accountId, archiveRoleKey);
+    if (raw == null) return (sent: <String>{}, checked: false);
+    try {
+      final json = jsonDecode(raw) as Map<String, dynamic>;
+      return (
+        sent: {...(json['sent'] as List<dynamic>).cast<String>()},
+        checked: json['checked'] == true,
+      );
+    } catch (_) {
+      return (sent: <String>{}, checked: false);
+    }
+  }
+
+  /// Whether mailbox [mailboxId] has a folder change queued or being sent.
+  Future<bool> _hasQueuedFolderOp(String mailboxId) async =>
+      await (_db.select(_db.pendingChanges)
+            ..where(
+              (t) =>
+                  t.resourceType.equals(mailboxResourceType) &
+                  t.resourceId.equals(mailboxId) &
+                  t.state
+                      .isIn(const ['pending', 'stuck', 'inflight', 'parked']),
+            )
+            ..limit(1))
+          .getSingleOrNull() !=
+      null;
+
+  /// `Mailbox/set` of role `archive` on folder [row], if the server's
+  /// folders are still in [state]; never throws. Whether the server
+  /// answered for the folder (updated or refused it); false after an
+  /// error, a state mismatch or a lost connection.
+  Future<bool> _setArchiveRole(
+    String accountId,
+    JmapClient jmap,
+    MailboxRow row,
+    String state,
+  ) async {
+    try {
+      final responses = await jmap.call([
+        [
+          'Mailbox/set',
+          {
+            'accountId': jmap.accountId,
+            'ifInState': state,
+            'update': {
+              row.path: {'role': 'archive'},
+            },
+          },
+          '0',
+        ],
+      ]);
+      final result = _responseArgs(responses, 0, 'Mailbox/set');
+      final updated = result['updated'] as Map<String, dynamic>?;
+      if (updated != null && updated.containsKey(row.path)) {
+        unawaited(
+          _appLogger?.info(
+            'mailbox.archive_role_set',
+            'The folder "${row.name}" was the Archive by its name only: the '
+                'server has it as the Archive now',
+            accountId: accountId,
+            mailboxPath: row.path,
+          ),
+        );
+        return true;
+      }
+      final err = (result['notUpdated'] as Map<String, dynamic>?)?[row.path]
+          as Map<String, dynamic>?;
+      unawaited(
+        _appLogger?.warn(
+          'mailbox.archive_role_failed',
+          'The server did not make "${row.name}" its Archive: '
+              '${err == null ? 'no answer for the folder' : jmapMailboxSetErrorText(err)}',
+          accountId: accountId,
+          mailboxPath: row.path,
+        ),
+      );
+      return err != null;
+    } catch (e) {
+      unawaited(
+        _appLogger?.warn(
+          'mailbox.archive_role_failed',
+          'Giving "${row.name}" the archive role on the server failed '
+              '(asked again at the next sync): $e',
+          accountId: accountId,
+          mailboxPath: row.path,
+        ),
+      );
+      return false;
+    }
   }
 
   // ── sync_state helpers ────────────────────────────────────────────────────
