@@ -988,7 +988,13 @@ As implemented, phase 4 is two PRs:
      empty `mailboxIds` and the prune all mark gone and clean up. A row
      kept because the user has a change for it is logged (warn
      `email.server_gone_with_changes`); the change then fails at the flush
-     (message gone) and is listed, never dropped (#1239). A JMAP `notFound`
+     (message gone) and is listed, never dropped (#1239). Exception: the
+     automatic wake-up (`unsnooze`, IMAP) of a mail that is in neither the
+     Snoozed folder nor the Inbox is moot (another client filed it while
+     this device was off): it is dropped as done with the read/star/snooze
+     clean-ups queued behind it, logged as `pending_change.unsnooze_moot`
+     (info), unless a later move/delete/snooze/keyword change of the mail
+     is queued. A JMAP `notFound`
      for any change marks the row gone as well (before, a failed move left
      it shown in the destination). An IMAP move answered without COPYUID
      for a row hidden by its queued delete takes the destination UID only

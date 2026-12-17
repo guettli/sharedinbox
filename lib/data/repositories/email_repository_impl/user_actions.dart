@@ -858,6 +858,10 @@ extension _UserActions on EmailRepositoryImpl {
 
   /// Un-snoozes a single [row] on its own account: moves it back to that
   /// account's Inbox, clears the snooze columns and enqueues the change.
+  /// Only the automatic wake-up queues an `unsnooze`: an IMAP flush that
+  /// finds its mail in neither folder drops it as moot instead of failing
+  /// it ([_FlushImap._settleMootUnsnooze]). A user-initiated caller would
+  /// need its own change type to keep such a failure visible.
   Future<void> _unsnoozeRow(Email row) async {
     // A hidden row takes no action.
     if (row.mailboxPath.isEmpty) return;

@@ -6,7 +6,14 @@ part of '../email_repository_impl.dart';
 /// A queued IMAP change whose message is gone: a move's message is in
 /// neither its source nor its destination mailbox (another client deleted or
 /// moved it), or a change queued behind a move cannot find its message
-/// after that move. The flush marks the change failed.
+/// after that move. The flush marks the change failed, except for an
+/// automatic wake-up whose mail is in neither folder, which is moot
+/// ([_FlushImap._settleMootUnsnooze]).
+/// Change types queued behind an automatic wake-up that address the mail in
+/// the Inbox only to edit it there: moot when the wake-up finds the mail in
+/// neither folder ([_FlushImap._settleMootUnsnooze]).
+const _mootBehindUnsnooze = ['flag_seen', 'flag_flagged', 'clear_snooze'];
+
 class _ImapMessageGoneException implements Exception {
   _ImapMessageGoneException(this.message, {this.inNeitherMailbox = false});
 
@@ -783,7 +790,8 @@ extension _FlushImap on EmailRepositoryImpl {
         );
       }
       if (e is _ImapMessageGoneException) {
-        return _failMessageGone(account, row, e);
+        return await _settleMootUnsnooze(account, row, e) ??
+            await _failMessageGone(account, row, e);
       }
       if (e is _ImapSourceSelectFailedException) {
         // Not a definite "gone": kept and retried with backoff. Logged once
@@ -906,6 +914,95 @@ extension _FlushImap on EmailRepositoryImpl {
       await _recordChangeError(row, e);
       return (applied: 0, connectionLost: null);
     }
+  }
+
+  /// Settles [row], the automatic wake-up of a snoozed mail ([_wakeUpEmails]
+  /// queues every `unsnooze`), as done when its message is in neither the
+  /// Snoozed folder nor the Inbox ([e] with `inNeitherMailbox`): another
+  /// client filed it away (or deleted it) while this device was not
+  /// syncing, so the snooze ended there. Waking it has nothing left to do,
+  /// the same as for a mail [_wakeUpEmails] already sees elsewhere, and a
+  /// failed change would only wait for a Discard. The stale row is dropped
+  /// ([_ChangeFailures._dropGoneRow]); sync shows the mail where it is.
+  ///
+  /// Read/star changes and snooze clean-ups queued behind it address the
+  /// mail in the Inbox, where it never arrives: they are dropped with it.
+  /// Returns null, leaving [row] to [_failMessageGone], for any other
+  /// change, or when a later change the user made of the mail (a move,
+  /// delete, snooze or keyword edit) is queued: that one did not happen,
+  /// and the user must see it.
+  Future<({int applied, Object? connectionLost})?> _settleMootUnsnooze(
+    account_model.Account account,
+    PendingChangeRow row,
+    _ImapMessageGoneException e,
+  ) async {
+    if (row.changeType != 'unsnooze' || !e.inNeitherMailbox) return null;
+    final result = await _db.transaction(() async {
+      final later = await (_db.select(_db.pendingChanges)
+            ..where(
+              (t) =>
+                  t.resourceId.equals(row.resourceId) &
+                  t.state.isIn(const [..._liveStates, _parkedState]) &
+                  t.id.isBiggerThanValue(row.id),
+            ))
+          .get();
+      // One being sent (another flush's claim) is not ours to drop.
+      if (later.any(
+        (c) =>
+            c.state == _inflightState ||
+            !_mootBehindUnsnooze.contains(c.changeType),
+      )) {
+        return null;
+      }
+      final owned = await (_db.delete(_db.pendingChanges)
+                ..where((t) => _ownsClaim(t, row)))
+              .go() >
+          0;
+      if (!owned) return (owned: false, dropped: null, moot: const <int>[]);
+      final moot = [for (final c in later) c.id];
+      await (_db.delete(_db.pendingChanges)
+            ..where(
+              (t) =>
+                  t.id.isIn(moot) &
+                  t.state
+                      .isIn(const [_pendingState, _stuckState, _parkedState]),
+            ))
+          .go();
+      final dropped = await _dropGoneRow(row);
+      // Drops the mirrored wake-up of a twin row with it; the row, when
+      // still there, no longer folds the dropped changes.
+      await _refoldAndRethread(row.resourceId);
+      return (owned: true, dropped: dropped, moot: moot);
+    });
+    if (result == null) return null;
+    final (:owned, :dropped, :moot) = result;
+    if (!owned) return (applied: 0, connectionLost: null);
+    final payload = _decodePayload(row);
+    final subject = payload?['subject'] as String? ?? dropped?.subject;
+    log('IMAP change ${row.id} dropped: unsnooze of a mail gone ($e)');
+    unawaited(
+      _appLogger?.info(
+        'pending_change.unsnooze_moot',
+        'Did not wake "${subject ?? '(no subject)'}": it is no longer in '
+            '${payload?['src'] ?? 'the Snoozed folder'} on the server '
+            '(another client moved or deleted it), so its snooze ended '
+            'there${dropped != null ? '; removed it from this device until '
+                'the next sync finds it' : ''}',
+        accountId: account.id,
+        emailId: dropped != null ? null : row.resourceId,
+        data: {
+          'changeType': row.changeType,
+          'changeId': row.id,
+          if (moot.isNotEmpty) 'droppedChangeIds': moot,
+          // The row left the list: no `local_row_removed` warn, this entry
+          // says why.
+          if (dropped != null) 'removedEmailId': dropped.id,
+          'messageId': payload?['messageId'] ?? dropped?.messageId,
+          'error': e.toString(),
+        },
+      ),
+    );
+    return (applied: 1, connectionLost: null);
   }
 
   /// Settles [row] as failed because its message is gone ([e]): retrying
@@ -1540,7 +1637,8 @@ extension _FlushImap on EmailRepositoryImpl {
   /// runs there and the row is relocated (#1201).
   /// Throws [_ImapMessageGoneException] when the message is in neither
   /// mailbox (deleted or moved elsewhere by another client), so the flush
-  /// drops the change and logs it as already gone. Throws [StateError] when
+  /// marks the change failed (an unsnooze: drops it as moot) and drops the
+  /// row. Throws [StateError] when
   /// the MOVE had no effect although the message is still there, so the
   /// change is retried and the failure lands in the App Log.
   /// Without any Message-ID to verify against, the MOVE counts as applied
