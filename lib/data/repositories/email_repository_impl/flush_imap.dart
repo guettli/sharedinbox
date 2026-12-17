@@ -942,11 +942,16 @@ extension _FlushImap on EmailRepositoryImpl {
             ..where(
               (t) =>
                   t.resourceId.equals(row.resourceId) &
-                  t.state.isIn(const [_pendingState, _stuckState]) &
+                  t.state.isIn(const [..._liveStates, _parkedState]) &
                   t.id.isBiggerThanValue(row.id),
             ))
           .get();
-      if (later.any((c) => !_mootBehindUnsnooze.contains(c.changeType))) {
+      // One being sent (another flush's claim) is not ours to drop.
+      if (later.any(
+        (c) =>
+            c.state == _inflightState ||
+            !_mootBehindUnsnooze.contains(c.changeType),
+      )) {
         return null;
       }
       final owned = await (_db.delete(_db.pendingChanges)
@@ -955,13 +960,18 @@ extension _FlushImap on EmailRepositoryImpl {
           0;
       if (!owned) return (owned: false, dropped: null, moot: const <int>[]);
       final moot = [for (final c in later) c.id];
-      await (_db.delete(_db.pendingChanges)..where((t) => t.id.isIn(moot)))
+      await (_db.delete(_db.pendingChanges)
+            ..where(
+              (t) =>
+                  t.id.isIn(moot) &
+                  t.state
+                      .isIn(const [_pendingState, _stuckState, _parkedState]),
+            ))
           .go();
       final dropped = await _dropGoneRow(row);
-      // The mirrored wake-up of a twin row ends with it; the row, when
+      // Drops the mirrored wake-up of a twin row with it; the row, when
       // still there, no longer folds the dropped changes.
-      await _rethreadRefolds(await _state.dropOrphanedShadows());
-      if (dropped == null) await _refoldAndRethread(row.resourceId);
+      await _refoldAndRethread(row.resourceId);
       return (owned: true, dropped: dropped, moot: moot);
     });
     if (result == null) return null;
@@ -976,22 +986,21 @@ extension _FlushImap on EmailRepositoryImpl {
         'Did not wake "${subject ?? '(no subject)'}": it is no longer in '
             '${payload?['src'] ?? 'the Snoozed folder'} on the server '
             '(another client moved or deleted it), so its snooze ended '
-            'there',
+            'there${dropped != null ? '; removed it from this device until '
+                'the next sync finds it' : ''}',
         accountId: account.id,
         emailId: dropped != null ? null : row.resourceId,
         data: {
           'changeType': row.changeType,
           'changeId': row.id,
           if (moot.isNotEmpty) 'droppedChangeIds': moot,
+          // The row left the list: no `local_row_removed` warn, this entry
+          // says why.
+          if (dropped != null) 'removedEmailId': dropped.id,
+          'messageId': payload?['messageId'] ?? dropped?.messageId,
           'error': e.toString(),
         },
       ),
-    );
-    _logGoneRowDropped(
-      row,
-      dropped,
-      why: 'waking it from its snooze: the message is in neither the '
-          'Snoozed folder nor the Inbox on the server',
     );
     return (applied: 1, connectionLost: null);
   }

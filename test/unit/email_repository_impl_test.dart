@@ -5695,9 +5695,14 @@ void main() {
               .where((e) => e.event == 'pending_change.message_gone'),
           isEmpty,
         );
-        final removed = recorder.entries
-            .singleWhere((e) => e.event == 'pending_change.local_row_removed');
-        expect(removed.message, contains('waking it from its snooze'));
+        // One info entry, no warning about the row leaving the list.
+        expect(moot.message, contains('removed it from this device'));
+        expect(
+          recorder.entries.where((e) => e.level == AppLogLevel.warn),
+          isEmpty,
+        );
+        final mootData = jsonDecode(moot.dataJson!) as Map<String, dynamic>;
+        expect(mootData['removedEmailId'], snoozedId);
 
         // Nothing left to flush or to wake.
         spy.calls.clear();
@@ -5711,15 +5716,44 @@ void main() {
         final spy = SnoozeSpyImapClient(searchResultsByMailbox: const {});
         final r = await wakeGoneMail(spy: spy, appLogger: AppLogger(recorder));
         await r.emails.setFlag(snoozedId, seen: true);
+        final readMark = (await r.db.select(r.db.pendingChanges).get())
+            .singleWhere((c) => c.changeType == 'flag_seen');
 
         await r.emails.flushPendingChanges('acc-1', 'pw');
 
+        // Not sent to the INBOX UID the mail never got.
+        expect(spy.calls.where((c) => c.startsWith('store add')), isEmpty);
         expect(await r.db.select(r.db.pendingChanges).get(), isEmpty);
         expect(await r.db.select(r.db.emails).get(), isEmpty);
         final moot = recorder.entries
             .singleWhere((e) => e.event == 'pending_change.unsnooze_moot');
         final data = jsonDecode(moot.dataJson!) as Map<String, dynamic>;
-        expect(data['droppedChangeIds'], hasLength(1));
+        expect(data['droppedChangeIds'], [readMark.id]);
+      });
+
+      test('drops nothing when a move is queued behind a read mark', () async {
+        final recorder = _PushStatusRecorder();
+        final spy = SnoozeSpyImapClient(searchResultsByMailbox: const {});
+        final r = await wakeGoneMail(spy: spy, appLogger: AppLogger(recorder));
+        await r.emails.setFlag(snoozedId, seen: true);
+        await r.emails.moveEmail(snoozedId, 'Archive');
+
+        await r.emails.flushPendingChanges('acc-1', 'pw');
+
+        final changes = await r.db.select(r.db.pendingChanges).get();
+        expect(
+          changes.map((c) => c.changeType),
+          containsAll(['unsnooze', 'flag_seen', 'move']),
+        );
+        expect(
+          changes.singleWhere((c) => c.changeType == 'unsnooze').state,
+          'failed',
+        );
+        expect(
+          recorder.entries
+              .where((e) => e.event == 'pending_change.unsnooze_moot'),
+          isEmpty,
+        );
       });
 
       test('still fails when the user moved the woken mail since', () async {
