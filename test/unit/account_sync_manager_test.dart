@@ -349,6 +349,52 @@ void main() {
     expect(pushWaitsBeforeSecondCycle, 0, reason: 'push wait was not entered');
   });
 
+  // A snooze that ended while the device was off must act on the server's
+  // current state: the wake-up runs after the folder sync (which reads
+  // Snoozed), and what it queues is flushed in the same cycle.
+  for (final type in [AccountType.imap, AccountType.jmap]) {
+    test('a ${type.name} cycle wakes snoozes after the folder sync', () async {
+      final emails = _WakeRecordingEmailRepository(woken: 1);
+      final m = AccountSyncManager(
+        _OkAccountRepository(type: type),
+        FakeMailboxRepositoryWithInbox(),
+        emails,
+        syncLog: FakeSyncLogRepository(),
+        // Never connects: the loop waits here in place of a real IDLE.
+        imapConnect: (_, __, ___) => Completer<imap.ImapClient>().future,
+      );
+      addTearDown(m.dispose);
+
+      m.start();
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+
+      expect(emails.calls.take(4), [
+        'flush',
+        'sync INBOX',
+        'wake',
+        'flush',
+      ]);
+    });
+  }
+
+  test('nothing woken: no extra flush', () async {
+    final emails = _WakeRecordingEmailRepository(woken: 0);
+    final m = AccountSyncManager(
+      _OkAccountRepository(),
+      FakeMailboxRepositoryWithInbox(),
+      emails,
+      syncLog: FakeSyncLogRepository(),
+      imapConnect: (_, __, ___) => Completer<imap.ImapClient>().future,
+    );
+    addTearDown(m.dispose);
+
+    m.start();
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+
+    expect(emails.calls.take(3), ['flush', 'sync INBOX', 'wake']);
+    expect(emails.calls.where((c) => c == 'flush'), hasLength(1));
+  });
+
   // #1386: the sync health check re-runs a failed check after a successful
   // sync, so syncSucceeded must fire only for a cycle that really succeeded.
   group('syncSucceeded', () {
@@ -1004,6 +1050,33 @@ class _PushCountingEmailRepository extends FakeEmailRepositoryBase {
   Stream<void> watchJmapPush(String a, String password) {
     pushWatches++;
     return StreamController<void>().stream;
+  }
+}
+
+/// Records the order of a cycle's flushes, folder syncs and wake-ups.
+class _WakeRecordingEmailRepository extends _PushCountingEmailRepository {
+  _WakeRecordingEmailRepository({required this.woken});
+
+  /// What [wakeUpEmails] reports.
+  final int woken;
+  final calls = <String>[];
+
+  @override
+  Future<int> flushPendingChanges(String a, String password) async {
+    calls.add('flush');
+    return 0;
+  }
+
+  @override
+  Future<SyncEmailsResult> syncEmails(String a, String m) async {
+    calls.add('sync $m');
+    return SyncEmailsResult.zero;
+  }
+
+  @override
+  Future<int> wakeUpEmails(String accountId) async {
+    calls.add('wake');
+    return woken;
   }
 }
 
