@@ -349,6 +349,29 @@ void main() {
     expect(pushWaitsBeforeSecondCycle, 0, reason: 'push wait was not entered');
   });
 
+  // A snooze that ended while the device was off must act on the server's
+  // current state: the wake-up runs after the folder sync (which reads
+  // Snoozed). What it queues kicks the loop; the next cycle flushes it.
+  for (final type in [AccountType.imap, AccountType.jmap]) {
+    test('a ${type.name} cycle wakes snoozes after the folder sync', () async {
+      final emails = _WakeRecordingEmailRepository();
+      final m = AccountSyncManager(
+        _OkAccountRepository(type: type),
+        FakeMailboxRepositoryWithInbox(),
+        emails,
+        syncLog: FakeSyncLogRepository(),
+        // Never connects: the loop waits here in place of a real IDLE.
+        imapConnect: (_, __, ___) => Completer<imap.ImapClient>().future,
+      );
+      addTearDown(m.dispose);
+
+      m.start();
+      await emails.woken.future.timeout(const Duration(seconds: 5));
+
+      expect(emails.calls, ['flush', 'sync INBOX', 'wake']);
+    });
+  }
+
   // #1386: the sync health check re-runs a failed check after a successful
   // sync, so syncSucceeded must fire only for a cycle that really succeeded.
   group('syncSucceeded', () {
@@ -1004,6 +1027,33 @@ class _PushCountingEmailRepository extends FakeEmailRepositoryBase {
   Stream<void> watchJmapPush(String a, String password) {
     pushWatches++;
     return StreamController<void>().stream;
+  }
+}
+
+/// Records the order of a cycle's flushes, folder syncs and wake-ups.
+class _WakeRecordingEmailRepository extends _PushCountingEmailRepository {
+  final calls = <String>[];
+
+  /// Completes at the first wake-up.
+  final woken = Completer<void>();
+
+  @override
+  Future<int> flushPendingChanges(String a, String password) async {
+    calls.add('flush');
+    return 0;
+  }
+
+  @override
+  Future<SyncEmailsResult> syncEmails(String a, String m) async {
+    calls.add('sync $m');
+    return SyncEmailsResult.zero;
+  }
+
+  @override
+  Future<int> wakeUpEmails(String accountId) async {
+    calls.add('wake');
+    if (!woken.isCompleted) woken.complete();
+    return 0;
   }
 }
 

@@ -778,6 +778,11 @@ so they reach the server in order; a newer read/star change replaces a queued
 action again (or an Undo) deletes the failed change it replaces; changes the app
 queues on its own (snooze wake-up, local Sieve filters) never do,
 and the wake-up skips a mail whose move, snooze or unsnooze failed.
+The wake-up runs after the cycle's folder sync (Snoozed included) and its changes are
+flushed right after it: a snooze that ended while the device was off acts on the
+server's current state, so a mail another client filed away from Snoozed meanwhile
+keeps its place (only its stale snooze is cleared) instead of being moved back.
+The wake-up's changes kick the loop, so the next cycle flushes them at once.
 
 Since schema v73 sync no longer deletes a row the user has a change for (§6a, clean-up
 rule): a mail the server lost while a change of it was queued stays until that change

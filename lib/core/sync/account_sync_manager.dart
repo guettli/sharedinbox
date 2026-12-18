@@ -1211,9 +1211,6 @@ class _AccountSync with _KickableWait {
 
     await _drafts?.syncDrafts(account.id);
 
-    // Check for expired snoozes and move them back to Inbox before syncing.
-    await _emails.wakeUpEmails(account.id);
-
     _clearKickBeforeFlush();
     final pendingFlushed = await _emails.flushPendingChanges(
       account.id,
@@ -1234,6 +1231,13 @@ class _AccountSync with _KickableWait {
       syncEmails: _emails.syncEmails,
       isRunning: () => _running,
     );
+    // Expired snoozes are woken once the folders are synced, Snoozed
+    // included: a snooze that ended while this device was off then acts on
+    // the server's current state, so a mail another client filed away from
+    // Snoozed meanwhile keeps its place (only its stale snooze is cleared)
+    // instead of being moved back to the Inbox (#1476). The wake-up's
+    // changes kick the loop, so the next cycle flushes them at once.
+    if (_running) await _emails.wakeUpEmails(account.id);
     // The loop now reaches this even after a folder failed, so a Sieve failure
     // must not be the exception that propagates — it would discard every
     // per-folder failure the loop just collected (#967). Hold it until the
@@ -1733,9 +1737,6 @@ class _JmapAccountSync with _KickableWait {
 
     await _drafts?.syncDrafts(account.id);
 
-    // Check for expired snoozes and move them back to Inbox before syncing.
-    await _emails.wakeUpEmails(account.id);
-
     // Drain outbound queue before pulling from server.
     _clearKickBeforeFlush();
     final pendingFlushed = await _emails.flushPendingChanges(
@@ -1754,6 +1755,13 @@ class _JmapAccountSync with _KickableWait {
       syncEmails: _emails.syncEmails,
       isRunning: () => _running,
     );
+    // Expired snoozes are woken once the folders are synced, Snoozed
+    // included: a snooze that ended while this device was off then acts on
+    // the server's current state, so a mail another client filed away from
+    // Snoozed meanwhile keeps its place (only its stale snooze is cleared)
+    // instead of being moved back to the Inbox (#1476). The wake-up's
+    // changes kick the loop, so the next cycle flushes them at once.
+    if (_running) await _emails.wakeUpEmails(account.id);
     // The loop now reaches this even after a folder failed, so a Sieve failure
     // must not be the exception that propagates — it would discard every
     // per-folder failure the loop just collected (#967). Hold it until the
