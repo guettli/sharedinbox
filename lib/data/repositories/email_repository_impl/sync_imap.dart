@@ -1108,12 +1108,7 @@ extension _SyncImap on EmailRepositoryImpl {
     String messageId,
   ) async {
     try {
-      for (final criteria in messageIdSearchCriteria(messageId)) {
-        final result = await client.uidSearchMessages(searchCriteria: criteria);
-        final uids = result.matchingSequence?.toList() ?? const <int>[];
-        if (uids.isNotEmpty) return uids.toSet();
-      }
-      return const {};
+      return (await uidsByMessageId(client, messageId)).toSet();
     } catch (e) {
       if (isImapConnectionLost(e)) rethrow;
       log('IMAP: Message-ID search for $messageId in $mailboxPath failed: $e');

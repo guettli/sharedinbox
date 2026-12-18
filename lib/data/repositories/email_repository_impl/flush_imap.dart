@@ -2039,13 +2039,7 @@ extension _FlushImap on EmailRepositoryImpl {
         final selected = await client.selectUnicodeMailboxByPath(mailboxPath);
         onSelected?.call(selected.uidValidity);
       }
-      for (final criteria in messageIdSearchCriteria(messageId)) {
-        final result = await client.uidSearchMessages(searchCriteria: criteria);
-        final uids = result.matchingSequence?.toList() ?? const <int>[];
-        if (uids.isEmpty) continue;
-        return uids;
-      }
-      return const [];
+      return await uidsByMessageId(client, messageId);
     } catch (e) {
       // A dead connection is not "no match": let it reach the caller so a
       // batch (e.g. the pending-change flush) stops instead of carrying on.

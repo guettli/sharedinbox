@@ -158,7 +158,18 @@ class SnoozeSpyImapClient extends FakeImapClient
     this.onUidMove,
     this.messageFlags,
     this.messagesMissing = false,
+    this.messageHeaders = const {},
   });
+
+  /// Per UID, the headers (name → value) a `UID FETCH` returns with the
+  /// message.
+  final Map<int, Map<String, String>> messageHeaders;
+
+  /// Every `UID SEARCH` criteria, in call order.
+  final List<String> searches = [];
+
+  /// Every `UID FETCH`, as its UIDs joined by commas, in call order.
+  final List<String> fetches = [];
 
   /// When non-null, the flags a `UID FETCH … FLAGS` reports for the message.
   final List<String>? messageFlags;
@@ -313,6 +324,7 @@ class SnoozeSpyImapClient extends FakeImapClient
     Duration? responseTimeout,
   }) async {
     lastSearchCriteria = searchCriteria;
+    searches.add(searchCriteria);
     final hits = onSearch?.call(selectedMailbox, searchCriteria) ??
         (searchResultsByMailbox != null
             ? searchResultsByMailbox![selectedMailbox] ?? const <int>[]
@@ -329,6 +341,7 @@ class SnoozeSpyImapClient extends FakeImapClient
     int? changedSinceModSequence,
     Duration? responseTimeout,
   }) async {
+    fetches.add(sequence.toList().join(','));
     if (messagesMissing) return const imap.FetchImapResult([], null);
     final gone = _movedOut[selectedMailbox] ?? const <int>{};
     return imap.FetchImapResult(
@@ -337,7 +350,13 @@ class SnoozeSpyImapClient extends FakeImapClient
           if (!gone.contains(uid))
             imap.MimeMessage()
               ..uid = uid
-              ..flags = [...?messageFlags],
+              ..flags = [...?messageFlags]
+              ..headers = switch (messageHeaders[uid]) {
+                null => null,
+                final h => [
+                    for (final e in h.entries) imap.Header(e.key, e.value),
+                  ],
+              },
       ],
       null,
     );

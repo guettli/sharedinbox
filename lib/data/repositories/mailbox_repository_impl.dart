@@ -2256,16 +2256,7 @@ class MailboxRepositoryImpl implements MailboxRepository {
     try {
       await client.selectUnicodeMailboxByPath(path);
       for (final id in ids) {
-        var found = false;
-        for (final criteria in messageIdSearchCriteria(id)) {
-          final result =
-              await client.uidSearchMessages(searchCriteria: criteria);
-          if (result.matchingSequence?.isNotEmpty ?? false) {
-            found = true;
-            break;
-          }
-        }
-        if (!found) return false;
+        if ((await uidsByMessageId(client, id)).isEmpty) return false;
       }
       return true;
     } catch (e) {
