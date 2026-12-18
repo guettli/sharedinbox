@@ -101,6 +101,8 @@ void main() {
       expect(entry.errorMessage, contains('Could not reach the mail server'));
       expect(entry.stackTrace, startsWith('SocketException: Failed host'));
       expect(entry.stackTrace, contains('errno = 7'));
+      // Not reaching the server is logged as offline, not as an error yet.
+      expect(entry.offline, isTrue);
     });
   }
 
@@ -658,6 +660,8 @@ void main() {
       final message = syncLog.firstFailure[#errorMessage] as String;
       expect(message, contains('1 of 3 folders failed'));
       expect(message, contains('Archive'));
+      // A partial cycle (the server answered the other folders) is an error.
+      expect(syncLog.firstFailure[#offline], isFalse);
     });
 
     test('a folder that timed out is tried once more', () async {

@@ -45,9 +45,12 @@ String buildSyncEntryMarkdown(SyncLogEntry entry) {
   }
   final statusLabel = entry.isOk
       ? 'OK'
-      : entry.isPermanent
-          ? 'Error (permanent)'
-          : 'Error';
+      : entry.isOffline
+          ? 'Offline (server not reachable; an error only after '
+              '${offlineGracePeriod.inMinutes} min without a successful sync)'
+          : entry.isPermanent
+              ? 'Error (permanent)'
+              : 'Error';
   buf.writeln('| Status | $statusLabel |');
   buf.writeln('| Emails fetched | ${entry.emailsFetched} |');
   buf.writeln('| Emails up-to-date | ${entry.emailsSkipped} |');
@@ -256,22 +259,34 @@ class _SyncLogTile extends StatelessWidget {
 
     final subtitleText = entry.isOk
         ? '${entry.emailsFetched} new · ${entry.emailsSkipped} up-to-date · took $durationLabel'
-        : entry.isPermanent
-            ? 'Error (permanent) · took $durationLabel'
-            : 'Error · took $durationLabel';
+        : entry.isOffline
+            ? 'Offline · took $durationLabel'
+            : entry.isPermanent
+                ? 'Error (permanent) · took $durationLabel'
+                : 'Error · took $durationLabel';
+    // Not reaching the server for a short while is no error: muted.
+    final Color? statusColor = entry.isOk
+        ? null
+        : entry.isOffline
+            ? cs.onSurfaceVariant
+            : errorColor;
 
     return ExpansionTile(
       leading: Icon(
-        entry.isOk ? Icons.check_circle : Icons.error_outline,
-        color: entry.isOk ? Colors.green : errorColor,
+        entry.isOk
+            ? Icons.check_circle
+            : entry.isOffline
+                ? Icons.cloud_off
+                : Icons.error_outline,
+        color: entry.isOk ? Colors.green : statusColor,
       ),
       title: Text(
         '${_timeFmt.format(entry.startedAt)}$proto',
-        style: entry.isOk ? null : TextStyle(color: errorColor),
+        style: statusColor == null ? null : TextStyle(color: statusColor),
       ),
       subtitle: Text(
         subtitleText,
-        style: smallStyle?.copyWith(color: entry.isOk ? null : errorColor),
+        style: smallStyle?.copyWith(color: statusColor),
       ),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,

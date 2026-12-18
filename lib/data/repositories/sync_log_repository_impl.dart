@@ -3,6 +3,11 @@ import 'package:drift/drift.dart';
 import 'package:sharedinbox/core/repositories/sync_log_repository.dart';
 import 'package:sharedinbox/data/db/database.dart';
 
+/// The most failed cycles [SyncLogRepositoryImpl._offlineGraceOver] reads:
+/// the sync backoff (5 s doubling to 15 min) fits about ten into
+/// [offlineGracePeriod].
+const _offlineStreakRows = 50;
+
 class SyncLogRepositoryImpl implements SyncLogRepository {
   SyncLogRepositoryImpl(this._db, {this.trimChunkSize = 500});
 
@@ -18,6 +23,7 @@ class SyncLogRepositoryImpl implements SyncLogRepository {
     String? errorMessage,
     String? stackTrace,
     bool isPermanent = false,
+    bool offline = false,
     required String protocol,
     required int emailsFetched,
     required int emailsSkipped,
@@ -32,10 +38,15 @@ class SyncLogRepositoryImpl implements SyncLogRepository {
     var logId = 0;
     try {
       await _db.transaction(() async {
+        final result = success
+            ? 'ok'
+            : offline && !await _offlineGraceOver(accountId, startedAt)
+                ? 'offline'
+                : 'error';
         logId = await _db.into(_db.syncLogs).insert(
               SyncLogsCompanion.insert(
                 accountId: accountId,
-                result: success ? 'ok' : 'error',
+                result: result,
                 errorMessage: Value(errorMessage),
                 errorStackTrace: Value(stackTrace),
                 isPermanent: Value(isPermanent),
@@ -72,6 +83,42 @@ class SyncLogRepositoryImpl implements SyncLogRepository {
       return 0;
     }
     return logId;
+  }
+
+  /// True when [accountId]'s cycles have been failing for
+  /// [offlineGracePeriod] by a cycle starting at [startedAt]: the run of
+  /// logged failures since its newest `ok` (in insert order) that reaches up
+  /// to [startedAt] without a pause longer than [offlineStreakGap] began
+  /// that long ago.
+  Future<bool> _offlineGraceOver(String accountId, DateTime startedAt) async {
+    final lastOk = await (_db.selectOnly(_db.syncLogs)
+          ..addColumns([_db.syncLogs.id.max()])
+          ..where(
+            _db.syncLogs.accountId.equals(accountId) &
+                _db.syncLogs.result.equals('ok'),
+          ))
+        .map((r) => r.read(_db.syncLogs.id.max()))
+        .getSingle();
+    final t = _db.syncLogs;
+    // Only the times, newest first, and only as many as the backoff can
+    // fit in the grace period (about ten): an account failing for days
+    // must not read all its rows on every cycle.
+    final failures = await (_db.selectOnly(t)
+          ..addColumns([t.startedAt, t.finishedAt])
+          ..where(
+            t.accountId.equals(accountId) & t.id.isBiggerThanValue(lastOk ?? 0),
+          )
+          ..orderBy([OrderingTerm.desc(t.id)])
+          ..limit(_offlineStreakRows))
+        .map((r) => (start: r.read(t.startedAt)!, end: r.read(t.finishedAt)!))
+        .get();
+    var streakStart = startedAt;
+    for (final row in failures) {
+      if (streakStart.difference(row.end) > offlineStreakGap) break;
+      if (row.start.isBefore(streakStart)) streakStart = row.start;
+      if (startedAt.difference(streakStart) >= offlineGracePeriod) return true;
+    }
+    return false;
   }
 
   @override
@@ -135,9 +182,10 @@ class SyncLogRepositoryImpl implements SyncLogRepository {
 
   @override
   Stream<String?> observeLastError(String accountId) {
+    // The newest log by insert order, as the offline run is walked.
     return (_db.select(_db.syncLogs)
           ..where((t) => t.accountId.equals(accountId))
-          ..orderBy([(t) => OrderingTerm.desc(t.startedAt)])
+          ..orderBy([(t) => OrderingTerm.desc(t.id)])
           ..limit(1))
         .watchSingleOrNull()
         .map((row) => (row?.result == 'error') ? row?.errorMessage : null);

@@ -36,6 +36,19 @@ class MailboxSyncStats {
   String get label => mailboxDisplayPath ?? mailboxName ?? mailboxPath;
 }
 
+/// How long a run of sync cycles that could not reach the server (DNS,
+/// connect: the phone is offline, dozing or switching networks) is logged
+/// as `offline` before it counts as an `error`, which shows the sync-error
+/// banner. With the sync backoff (5 s doubling to 15 min) the first `error`
+/// is logged some 30-45 minutes into an outage.
+const offlineGracePeriod = Duration(minutes: 30);
+
+/// A pause between two logged cycles longer than this (the longest sync
+/// backoff is 15 min) means the sync loop did not run in between, e.g. the
+/// phone slept: the run of offline cycles starts over, so a failure right
+/// after a night in Doze is not an error at once.
+const offlineStreakGap = Duration(minutes: 20);
+
 class SyncLogEntry {
   const SyncLogEntry({
     required this.id,
@@ -56,7 +69,11 @@ class SyncLogEntry {
   });
 
   final int id;
-  final String result; // 'ok' or 'error'
+
+  /// 'ok', 'error', or 'offline': the server could not be reached
+  /// ([SyncLogRepository.log]'s `offline`), and not for
+  /// [offlineGracePeriod] yet.
+  final String result;
   final String? errorMessage;
   final String? stackTrace;
   final bool isPermanent;
@@ -73,18 +90,26 @@ class SyncLogEntry {
 
   Duration get duration => finishedAt.difference(startedAt);
   bool get isOk => result == 'ok';
+  bool get isOffline => result == 'offline';
 }
 
 abstract class SyncLogRepository {
   /// Inserts a sync-cycle audit row and returns its id so callers (e.g. the
   /// application logger) can correlate other rows back to this sync cycle.
   /// Implementations that swallow inserts (NoOp / failure) may return 0.
+  ///
+  /// With [offline] (only with `success: false`), the cycle could not reach
+  /// the server: it is logged as `offline` while the account's run of
+  /// failed cycles (since its last `ok`, without a pause longer than
+  /// [offlineStreakGap]) is younger than [offlineGracePeriod], else as
+  /// `error`.
   Future<int> log({
     required String accountId,
     required bool success,
     String? errorMessage,
     String? stackTrace,
     bool isPermanent = false,
+    bool offline = false,
     required String protocol,
     required int emailsFetched,
     required int emailsSkipped,
@@ -100,7 +125,8 @@ abstract class SyncLogRepository {
   Stream<List<SyncLogEntry>> observeSyncLogs(String accountId);
 
   /// Emits the error message of the most recent sync attempt for [accountId],
-  /// or null when the last sync succeeded (or no syncs have run yet).
+  /// or null when the last sync succeeded, was `offline` (not an error
+  /// yet), or no syncs have run yet.
   Stream<String?> observeLastError(String accountId);
 
   /// Removes sync logs (and their per-mailbox rows) older than [maxAge] or
@@ -128,6 +154,7 @@ class NoOpSyncLogRepository implements SyncLogRepository {
     String? errorMessage,
     String? stackTrace,
     bool isPermanent = false,
+    bool offline = false,
     required String protocol,
     required int emailsFetched,
     required int emailsSkipped,

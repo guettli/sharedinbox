@@ -3,12 +3,13 @@ import 'package:sharedinbox/core/repositories/sync_log_repository.dart';
 import 'package:sharedinbox/ui/screens/sync_log_screen.dart';
 
 SyncLogEntry _entry({
+  String result = 'error',
   String? protocolLog,
   List<MailboxSyncStats> mailboxStats = const [],
 }) =>
     SyncLogEntry(
       id: 1,
-      result: 'error',
+      result: result,
       errorMessage: 'BAD Could not parse command',
       protocol: 'imap',
       emailsFetched: 0,
@@ -115,5 +116,12 @@ void main() {
     );
 
     expect(md, contains('| Inbox | 0 | 0 |'));
+  });
+
+  test('an offline cycle reads as Offline, not as an Error', () {
+    final md = buildSyncEntryMarkdown(_entry(result: 'offline'));
+
+    expect(md, contains('| Status | Offline (server not reachable'));
+    expect(md, isNot(contains('| Status | Error')));
   });
 }
