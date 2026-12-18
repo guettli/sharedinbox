@@ -782,6 +782,7 @@ The wake-up runs after the cycle's folder sync (Snoozed included) and its change
 flushed right after it: a snooze that ended while the device was off acts on the
 server's current state, so a mail another client filed away from Snoozed meanwhile
 keeps its place (only its stale snooze is cleared) instead of being moved back.
+The wake-up's changes kick the loop, so the next cycle flushes them at once.
 
 Since schema v73 sync no longer deletes a row the user has a change for (§6a, clean-up
 rule): a mail the server lost while a change of it was queued stays until that change

@@ -351,10 +351,10 @@ void main() {
 
   // A snooze that ended while the device was off must act on the server's
   // current state: the wake-up runs after the folder sync (which reads
-  // Snoozed), and what it queues is flushed in the same cycle.
+  // Snoozed). What it queues kicks the loop; the next cycle flushes it.
   for (final type in [AccountType.imap, AccountType.jmap]) {
     test('a ${type.name} cycle wakes snoozes after the folder sync', () async {
-      final emails = _WakeRecordingEmailRepository(woken: 1);
+      final emails = _WakeRecordingEmailRepository();
       final m = AccountSyncManager(
         _OkAccountRepository(type: type),
         FakeMailboxRepositoryWithInbox(),
@@ -366,34 +366,11 @@ void main() {
       addTearDown(m.dispose);
 
       m.start();
-      await Future<void>.delayed(const Duration(milliseconds: 150));
+      await emails.woken.future.timeout(const Duration(seconds: 5));
 
-      expect(emails.calls.take(4), [
-        'flush',
-        'sync INBOX',
-        'wake',
-        'flush',
-      ]);
+      expect(emails.calls, ['flush', 'sync INBOX', 'wake']);
     });
   }
-
-  test('nothing woken: no extra flush', () async {
-    final emails = _WakeRecordingEmailRepository(woken: 0);
-    final m = AccountSyncManager(
-      _OkAccountRepository(),
-      FakeMailboxRepositoryWithInbox(),
-      emails,
-      syncLog: FakeSyncLogRepository(),
-      imapConnect: (_, __, ___) => Completer<imap.ImapClient>().future,
-    );
-    addTearDown(m.dispose);
-
-    m.start();
-    await Future<void>.delayed(const Duration(milliseconds: 150));
-
-    expect(emails.calls.take(3), ['flush', 'sync INBOX', 'wake']);
-    expect(emails.calls.where((c) => c == 'flush'), hasLength(1));
-  });
 
   // #1386: the sync health check re-runs a failed check after a successful
   // sync, so syncSucceeded must fire only for a cycle that really succeeded.
@@ -1055,11 +1032,10 @@ class _PushCountingEmailRepository extends FakeEmailRepositoryBase {
 
 /// Records the order of a cycle's flushes, folder syncs and wake-ups.
 class _WakeRecordingEmailRepository extends _PushCountingEmailRepository {
-  _WakeRecordingEmailRepository({required this.woken});
-
-  /// What [wakeUpEmails] reports.
-  final int woken;
   final calls = <String>[];
+
+  /// Completes at the first wake-up.
+  final woken = Completer<void>();
 
   @override
   Future<int> flushPendingChanges(String a, String password) async {
@@ -1076,7 +1052,8 @@ class _WakeRecordingEmailRepository extends _PushCountingEmailRepository {
   @override
   Future<int> wakeUpEmails(String accountId) async {
     calls.add('wake');
-    return woken;
+    if (!woken.isCompleted) woken.complete();
+    return 0;
   }
 }
 

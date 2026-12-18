@@ -939,27 +939,6 @@ mixin _KickableWait implements _SyncLoop {
   /// cycle. A kick that lands once the flush has started still counts.
   void _clearKickBeforeFlush() => _kickPending = false;
 
-  /// Wakes expired snoozes ([EmailRepository.wakeUpEmails]) and sends the
-  /// wake-ups at once. Runs after the cycle's folder sync, Snoozed
-  /// included: a snooze that ended while this device was off acts on the
-  /// server's current state, so a mail another client filed away from
-  /// Snoozed meanwhile keeps its place (its stale snooze is cleared)
-  /// instead of being moved back to the Inbox (#1476: over IMAP its
-  /// wake-up found it in neither folder; over JMAP it pulled the mail into
-  /// the Inbox). Returns how many changes the extra flush sent.
-  Future<int> _wakeUpSnoozed(String password) async {
-    if (!_running) return 0;
-    if (await _emails.wakeUpEmails(account.id) == 0) return 0;
-    // The flush sends what the wake-up just queued: its kick needs no
-    // extra cycle.
-    _clearKickBeforeFlush();
-    return _emails.flushPendingChanges(account.id, password);
-  }
-
-  bool get _running;
-  Account get account;
-  EmailRepository get _emails;
-
   /// For an IDLE/push wait: when a kick arrived during the last cycle, returns
   /// true (the caller syncs again right away instead of waiting).
   bool _consumePendingKick() {
@@ -995,12 +974,10 @@ class _AccountSync with _KickableWait {
         _onSyncStart = onSyncStart,
         _onSyncEnd = onSyncEnd;
 
-  @override
   final Account account;
   final ImapIdleTimings _idleTimings;
   final AccountRepository _accounts;
   final MailboxRepository _mailboxes;
-  @override
   final EmailRepository _emails;
   final ImapConnectFn _imapConnect;
   final SyncLogRepository _syncLog;
@@ -1014,7 +991,6 @@ class _AccountSync with _KickableWait {
   final void Function()? _onSyncStart;
   final void Function({required bool success})? _onSyncEnd;
 
-  @override
   bool _running = false;
 
   /// Consecutive cycles started because the IDLE SELECT found INBOX changed
@@ -1255,7 +1231,13 @@ class _AccountSync with _KickableWait {
       syncEmails: _emails.syncEmails,
       isRunning: () => _running,
     );
-    final wakeFlushed = await _wakeUpSnoozed(password);
+    // Expired snoozes are woken once the folders are synced, Snoozed
+    // included: a snooze that ended while this device was off then acts on
+    // the server's current state, so a mail another client filed away from
+    // Snoozed meanwhile keeps its place (only its stale snooze is cleared)
+    // instead of being moved back to the Inbox (#1476). The wake-up's
+    // changes kick the loop, so the next cycle flushes them at once.
+    if (_running) await _emails.wakeUpEmails(account.id);
     // The loop now reaches this even after a folder failed, so a Sieve failure
     // must not be the exception that propagates — it would discard every
     // per-folder failure the loop just collected (#967). Hold it until the
@@ -1283,7 +1265,7 @@ class _AccountSync with _KickableWait {
       emailsFetched: folders.emailResult.fetched,
       emailsSkipped: folders.emailResult.skipped,
       mailboxesSynced: mailboxesSynced,
-      pendingFlushed: pendingFlushed + wakeFlushed,
+      pendingFlushed: pendingFlushed,
       bytesTransferred: folders.emailResult.bytesTransferred,
       mailboxStats: folders.mailboxStats,
     );
@@ -1542,10 +1524,8 @@ class _JmapAccountSync with _KickableWait {
         _onSyncStart = onSyncStart,
         _onSyncEnd = onSyncEnd;
 
-  @override
   final Account account;
   final MailboxRepository _mailboxes;
-  @override
   final EmailRepository _emails;
   final AccountRepository _accounts;
   final SyncLogRepository _syncLog;
@@ -1558,7 +1538,6 @@ class _JmapAccountSync with _KickableWait {
   final void Function()? _onSyncStart;
   final void Function({required bool success})? _onSyncEnd;
 
-  @override
   bool _running = false;
   int _backoffSeconds = 5;
   Timer? _waitTimer;
@@ -1776,7 +1755,13 @@ class _JmapAccountSync with _KickableWait {
       syncEmails: _emails.syncEmails,
       isRunning: () => _running,
     );
-    final wakeFlushed = await _wakeUpSnoozed(password);
+    // Expired snoozes are woken once the folders are synced, Snoozed
+    // included: a snooze that ended while this device was off then acts on
+    // the server's current state, so a mail another client filed away from
+    // Snoozed meanwhile keeps its place (only its stale snooze is cleared)
+    // instead of being moved back to the Inbox (#1476). The wake-up's
+    // changes kick the loop, so the next cycle flushes them at once.
+    if (_running) await _emails.wakeUpEmails(account.id);
     // The loop now reaches this even after a folder failed, so a Sieve failure
     // must not be the exception that propagates — it would discard every
     // per-folder failure the loop just collected (#967). Hold it until the
@@ -1803,7 +1788,7 @@ class _JmapAccountSync with _KickableWait {
       emailsFetched: folders.emailResult.fetched,
       emailsSkipped: folders.emailResult.skipped,
       mailboxesSynced: mailboxesSynced,
-      pendingFlushed: pendingFlushed + wakeFlushed,
+      pendingFlushed: pendingFlushed,
       bytesTransferred: folders.emailResult.bytesTransferred,
       mailboxStats: folders.mailboxStats,
     );
