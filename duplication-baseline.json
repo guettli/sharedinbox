@@ -66,6 +66,20 @@
     },
     {
       "tool": "jscpd",
+      "file": "lib/core/repositories/sync_log_repository.dart",
+      "start_line": 105,
+      "end_line": 123,
+      "key": "683a32e062472b8c"
+    },
+    {
+      "tool": "jscpd",
+      "file": "lib/core/repositories/sync_log_repository.dart",
+      "start_line": 148,
+      "end_line": 168,
+      "key": "5d8b24f6e3dd8967"
+    },
+    {
+      "tool": "jscpd",
       "file": "lib/core/services/app_logger.dart",
       "start_line": 94,
       "end_line": 105,
@@ -469,6 +483,20 @@
       "start_line": 11,
       "end_line": 28,
       "key": "cc486b63100114ce"
+    },
+    {
+      "tool": "jscpd",
+      "file": "lib/data/repositories/sync_log_repository_impl.dart",
+      "start_line": 12,
+      "end_line": 32,
+      "key": "5d8b24f6e3dd8967"
+    },
+    {
+      "tool": "jscpd",
+      "file": "lib/data/repositories/sync_log_repository_impl.dart",
+      "start_line": 14,
+      "end_line": 32,
+      "key": "683a32e062472b8c"
     },
     {
       "tool": "jscpd",

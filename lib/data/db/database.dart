@@ -437,7 +437,7 @@ class SyncLogs extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get accountId =>
       text().references(Accounts, #id, onDelete: KeyAction.cascade)();
-  // "ok" | "error"
+  // "ok" | "error" | "offline" (server not reachable, not for long yet)
   TextColumn get result => text()();
   TextColumn get errorMessage => text().nullable()();
   // "imap" | "jmap"

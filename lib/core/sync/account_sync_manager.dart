@@ -47,6 +47,14 @@ bool _isTimeoutError(Object e) =>
 bool _isUnreachableError(Object e) =>
     e is SocketException || e is HttpException || e is HandshakeException;
 
+/// True when [e] means the device could not reach the server at all (DNS,
+/// connect, a dropped connection): the phone is offline, dozing or
+/// switching networks. Such a cycle is logged as `offline`, not as an
+/// error, until it lasts ([offlineGracePeriod]). Not a TLS handshake
+/// failure: an expired certificate and a captive portal look alike, and
+/// the first must show.
+bool _isOfflineError(Object e) => e is SocketException || e is HttpException;
+
 /// True when [e] is a routine "device is offline / network hiccup" failure.
 /// Sync failures of this shape are expected on mobile and must not be logged
 /// at `error` level (which would flood the app log with red entries and
@@ -1102,6 +1110,7 @@ class _AccountSync with _KickableWait {
             errorMessage: failure.errorMessage,
             stackTrace: syncErrorDetail(failure.cause, failure.stackTrace),
             isPermanent: isPermanent,
+            offline: failure.offline,
             protocol: 'imap',
             emailsFetched: stats?.emailsFetched ?? 0,
             emailsSkipped: stats?.emailsSkipped ?? 0,
@@ -1638,6 +1647,7 @@ class _JmapAccountSync with _KickableWait {
             errorMessage: failure.errorMessage,
             stackTrace: syncErrorDetail(failure.cause, failure.stackTrace),
             isPermanent: isPermanent,
+            offline: failure.offline,
             protocol: 'jmap',
             emailsFetched: stats?.emailsFetched ?? 0,
             emailsSkipped: stats?.emailsSkipped ?? 0,
@@ -2113,6 +2123,7 @@ class _CycleFailure {
     required this.summary,
     required this.isPermanent,
     required this.logAtWarn,
+    required this.offline,
   });
 
   final Object cause;
@@ -2126,6 +2137,10 @@ class _CycleFailure {
   final String summary;
   final bool isPermanent;
   final bool logAtWarn;
+
+  /// The whole cycle failed because the server could not be reached
+  /// ([_isOfflineError]): logged as `offline` for a while.
+  final bool offline;
 }
 
 String _cycleEvent({required bool isPartial, required bool isTransient}) {
@@ -2214,6 +2229,7 @@ _CycleFailure _cycleFailure({
         '$summarySubject',
     isPermanent: isPermanent(cause),
     logAtWarn: isPartial || isTransient,
+    offline: !isPartial && !isPermanent(cause) && _isOfflineError(cause),
   );
 }
 

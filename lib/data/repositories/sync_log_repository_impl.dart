@@ -18,6 +18,7 @@ class SyncLogRepositoryImpl implements SyncLogRepository {
     String? errorMessage,
     String? stackTrace,
     bool isPermanent = false,
+    bool offline = false,
     required String protocol,
     required int emailsFetched,
     required int emailsSkipped,
@@ -32,10 +33,15 @@ class SyncLogRepositoryImpl implements SyncLogRepository {
     var logId = 0;
     try {
       await _db.transaction(() async {
+        final result = success
+            ? 'ok'
+            : offline && !await _offlineGraceOver(accountId, startedAt)
+                ? 'offline'
+                : 'error';
         logId = await _db.into(_db.syncLogs).insert(
               SyncLogsCompanion.insert(
                 accountId: accountId,
-                result: success ? 'ok' : 'error',
+                result: result,
                 errorMessage: Value(errorMessage),
                 errorStackTrace: Value(stackTrace),
                 isPermanent: Value(isPermanent),
@@ -72,6 +78,36 @@ class SyncLogRepositoryImpl implements SyncLogRepository {
       return 0;
     }
     return logId;
+  }
+
+  /// True when [accountId]'s cycles have been failing for
+  /// [offlineGracePeriod] by a cycle starting at [startedAt]: the run of
+  /// logged failures since its newest `ok` (in insert order) that reaches up
+  /// to [startedAt] without a pause longer than [offlineStreakGap] began
+  /// that long ago.
+  Future<bool> _offlineGraceOver(String accountId, DateTime startedAt) async {
+    final lastOk = await (_db.selectOnly(_db.syncLogs)
+          ..addColumns([_db.syncLogs.id.max()])
+          ..where(
+            _db.syncLogs.accountId.equals(accountId) &
+                _db.syncLogs.result.equals('ok'),
+          ))
+        .map((r) => r.read(_db.syncLogs.id.max()))
+        .getSingle();
+    final failures = await (_db.select(_db.syncLogs)
+          ..where(
+            (t) =>
+                t.accountId.equals(accountId) &
+                t.id.isBiggerThanValue(lastOk ?? 0),
+          )
+          ..orderBy([(t) => OrderingTerm.desc(t.id)]))
+        .get();
+    var streakStart = startedAt;
+    for (final row in failures) {
+      if (streakStart.difference(row.finishedAt) > offlineStreakGap) break;
+      if (row.startedAt.isBefore(streakStart)) streakStart = row.startedAt;
+    }
+    return startedAt.difference(streakStart) >= offlineGracePeriod;
   }
 
   @override

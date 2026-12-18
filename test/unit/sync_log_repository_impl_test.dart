@@ -285,4 +285,97 @@ void main() {
     expect(id, 0);
     expect(await repo.observeSyncLogs('removed').first, isEmpty);
   });
+
+  // A cycle that cannot reach the server (phone offline, dozing, switching
+  // networks) is no error at first: logged `offline`, no banner. Only a run
+  // of failures lasting [offlineGracePeriod] becomes an `error`.
+  group('offline cycles', () {
+    var n = 0;
+    late String account;
+    late SyncLogRepositoryImpl repo;
+    final t0 = DateTime(2026, 12, 18, 6);
+
+    setUp(() async {
+      account = 'offline-${n++}';
+      await seedAccountRow(db, account);
+      repo = SyncLogRepositoryImpl(db);
+    });
+
+    Future<String> logAt(
+      Duration at, {
+      bool success = false,
+      bool offline = true,
+    }) async {
+      final id = await repo.log(
+        accountId: account,
+        success: success,
+        offline: offline,
+        errorMessage: success ? null : 'Could not reach the mail server',
+        protocol: 'imap',
+        emailsFetched: 0,
+        emailsSkipped: 0,
+        mailboxesSynced: 0,
+        pendingFlushed: 0,
+        bytesTransferred: 0,
+        startedAt: t0.add(at),
+        finishedAt: t0.add(at + const Duration(seconds: 2)),
+      );
+      return (await (db.select(db.syncLogs)..where((t) => t.id.equals(id)))
+              .getSingle())
+          .result;
+    }
+
+    test('a first failure is offline, and shows no banner', () async {
+      await logAt(Duration.zero, success: true);
+      expect(await logAt(const Duration(minutes: 1)), 'offline');
+      expect(await repo.observeLastError(account).first, isNull);
+      final entry = (await repo.observeSyncLogs(account).first).first;
+      expect(entry.isOffline, isTrue);
+      expect(entry.isOk, isFalse);
+    });
+
+    test('also without any earlier sync', () async {
+      expect(await logAt(Duration.zero), 'offline');
+    });
+
+    test('failing for the grace period on end makes it an error', () async {
+      await logAt(Duration.zero, success: true);
+      // The backoff: retries at growing distances, never a 20-min pause.
+      for (final m in [1, 2, 4, 8, 16, 30]) {
+        expect(await logAt(Duration(minutes: m)), 'offline', reason: '$m');
+      }
+      expect(await logAt(const Duration(minutes: 45)), 'error');
+      expect(
+        await repo.observeLastError(account).first,
+        'Could not reach the mail server',
+      );
+    });
+
+    test('a successful sync starts over', () async {
+      for (final m in [0, 10, 20]) {
+        await logAt(Duration(minutes: m));
+      }
+      await logAt(const Duration(minutes: 25), success: true);
+      expect(await logAt(const Duration(minutes: 35)), 'offline');
+    });
+
+    // The phone slept in Doze between two failures: the loop did not run,
+    // so the run starts over instead of counting the night.
+    test('a long pause between failures starts over', () async {
+      await logAt(Duration.zero, success: true);
+      await logAt(const Duration(minutes: 1));
+      expect(await logAt(const Duration(hours: 7)), 'offline');
+    });
+
+    test('other errors in the run count toward it', () async {
+      await logAt(Duration.zero, offline: false);
+      await logAt(const Duration(minutes: 15), offline: false);
+      expect(await logAt(const Duration(minutes: 30)), 'error');
+    });
+
+    test('a failure that is not offline is an error at once', () async {
+      await logAt(Duration.zero, success: true);
+      expect(await logAt(const Duration(minutes: 1), offline: false), 'error');
+    });
+  });
 }
