@@ -690,7 +690,7 @@ extension _FlushImap on EmailRepositoryImpl {
 
   /// What a move with [payload] does to the mail it finds by Message-ID
   /// before the MOVE ([_retryImapMoveByMessageId]): drop the snooze flags,
-  /// tag an archived mail `$NotJunk`. Null when neither applies.
+  /// tag wanted mail `$NotJunk` and drop `$Junk`. Null when neither applies.
   Future<void> Function(imap.MessageSequence)? _beforeImapMove(
     imap.ImapClient client,
     Map<String, dynamic> payload,
@@ -1467,31 +1467,32 @@ extension _FlushImap on EmailRepositoryImpl {
     }
   }
 
-  /// Adds `$NotJunk` to [seq] in the selected folder before an archive
-  /// move ([notJunkPayloadKey]), so a spam filter that learns from the
-  /// keyword (Stalwart) takes it as ham.
-  /// Best effort: a server that refuses the keyword (a tagged NO [CANNOT]
-  /// or the like, or a BAD about the command) gets the move without it;
-  /// any other error (lost connection, timeout) fails the change as usual.
-  /// Not taken back when the move fails: the next try sets it again, and
-  /// removing it teaches the filter nothing.
+  /// Adds `$NotJunk` to [seq] in the selected folder and drops `$Junk`
+  /// before a move of wanted mail ([notJunkPayloadKey]: out of Junk, or
+  /// into the Archive), so a spam filter that learns from the keywords
+  /// (Stalwart) takes it as ham and no client labels it spam any more.
+  /// Best effort: a server that refuses a keyword (a tagged NO [CANNOT] or
+  /// the like, or a BAD about the command) gets the move without it; any
+  /// other error (lost connection, timeout) fails the change as usual.
+  /// Not taken back when the move fails: the next try does it again, and
+  /// undoing it teaches the filter nothing.
   Future<void> _tagImapNotJunk(
     imap.ImapClient client,
     imap.MessageSequence seq,
   ) async {
-    try {
-      await client.uidStore(
-        seq,
-        const [imapNotJunkKeyword],
-        action: imap.StoreAction.add,
-        silent: true,
-      );
-    } catch (e) {
-      if (_isImapConnectionLost(client, e) ||
-          !(isImapPermanentRefusal(e) || isImapPermanentBad(e))) {
-        rethrow;
+    for (final (keyword, action) in const [
+      (imapNotJunkKeyword, imap.StoreAction.add),
+      (imapJunkKeyword, imap.StoreAction.remove),
+    ]) {
+      try {
+        await client.uidStore(seq, [keyword], action: action, silent: true);
+      } catch (e) {
+        if (_isImapConnectionLost(client, e) ||
+            !(isImapPermanentRefusal(e) || isImapPermanentBad(e))) {
+          rethrow;
+        }
+        log('IMAP: STORE ${action.name} $keyword refused, moving anyway: $e');
       }
-      log('IMAP: $imapNotJunkKeyword not stored, moving without: $e');
     }
   }
 
