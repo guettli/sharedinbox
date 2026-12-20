@@ -1220,9 +1220,15 @@ class _FuzzRun {
         r'STORE +\Seen' || r'STORE -\Seen' => intent.touchedSeen,
         r'STORE +\Flagged' || r'STORE -\Flagged' => intent.touchedFlagged,
         r'STORE +\Deleted' || 'EXPUNGE' => intent.touchedExpunge,
-        // A move of wanted mail (archived, or out of Junk) tags it first
-        // (spam filters learn ham, no client labels it spam).
-        r'STORE +$NotJunk' || r'STORE -$Junk' => intent.touchedLocation,
+        // A move into or out of Junk, or into the Archive, sets the spam
+        // labels it says first.
+        r'STORE +$NotJunk' ||
+        r'STORE -$Junk' ||
+        'STORE -Junk' ||
+        r'STORE +$Junk' ||
+        r'STORE -$NotJunk' ||
+        'STORE -NonJunk' =>
+          intent.touchedLocation,
         final c when c.startsWith('MOVE ') => intent.touchedLocation,
         _ => false,
       };

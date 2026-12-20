@@ -230,6 +230,7 @@ void main() {
       // Archived: tagged for the spam filter, on the mail it found.
       (command: r'STORE +$NotJunk', messageId: 'b@test'),
       (command: r'STORE -$Junk', messageId: 'b@test'),
+      (command: 'STORE -Junk', messageId: 'b@test'),
       (command: 'MOVE INBOX->Archive', messageId: 'b@test'),
       (command: r'STORE +\Deleted', messageId: 'c@test'),
       (command: 'EXPUNGE', messageId: 'c@test'),

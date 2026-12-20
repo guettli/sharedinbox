@@ -39,18 +39,49 @@ Map<String, Object> _prevSnooze(Email row) {
 /// the folder is not known locally yet (the flush resolves or creates it).
 const _snoozedPlaceholder = 'Snoozed';
 
-/// Payload key of a queued `move` whose flush also adds the `$NotJunk`
-/// keyword and drops `$Junk` (see [_UserActions._moveMarksNotJunk]).
+/// Payload key of a queued `move` of wanted mail: its flush labels the
+/// mail ham on the server ([spamKeywordsOf], see
+/// [_UserActions._moveSpamPayloadKey]).
 const notJunkPayloadKey = 'notJunk';
+
+/// Payload key of a queued `move` into Junk: its flush labels the mail
+/// spam on the server ([spamKeywordsOf]).
+const junkPayloadKey = 'junk';
 
 /// The IMAP keyword (JMAP `$notjunk`) that tells a spam filter a mail is
 /// wanted.
 const imapNotJunkKeyword = r'$NotJunk';
 
-/// The IMAP keyword (JMAP `$junk`) a spam filter sets on mail it files as
-/// spam. A mail the user takes out of Junk keeps it unless a client drops
-/// it, and other clients then still label the mail spam.
+/// The IMAP keyword (JMAP `$junk`) that marks a mail spam: a spam filter
+/// sets it on mail it files in Junk, and learns spam from it.
 const imapJunkKeyword = r'$Junk';
+
+/// Thunderbird's own spam labels, without the `$`. Dropped along with the
+/// standard keyword they contradict, so no client still shows the old one.
+const thunderbirdJunkKeyword = 'Junk';
+const thunderbirdNotJunkKeyword = 'NonJunk';
+
+/// The keywords the flush of a move with [payload] adds and removes so the
+/// server's spam labels say what the user's move said: ham for wanted mail
+/// ([notJunkPayloadKey]), spam for mail filed in Junk ([junkPayloadKey]).
+/// Null for a move that says neither.
+({List<String> add, List<String> remove})? spamKeywordsOf(
+  Map<String, dynamic> payload,
+) {
+  if (payload[notJunkPayloadKey] == true) {
+    return (
+      add: const [imapNotJunkKeyword],
+      remove: const [imapJunkKeyword, thunderbirdJunkKeyword],
+    );
+  }
+  if (payload[junkPayloadKey] == true) {
+    return (
+      add: const [imapJunkKeyword],
+      remove: const [imapNotJunkKeyword, thunderbirdNotJunkKeyword],
+    );
+  }
+  return null;
+}
 
 /// Whether [mailboxPath] is the Snoozed folder at [snoozedPath], or the
 /// literal `Snoozed` a snooze queued before that folder was known uses.
@@ -349,7 +380,7 @@ extension _UserActions on EmailRepositoryImpl {
     // flush also strips the server-side `snz:` keyword, which sync would
     // otherwise read back into `snoozedUntil`.
     final clearSnooze = row.snoozedUntil != null;
-    final notJunk = await _moveMarksNotJunk(
+    final spamKey = await _moveSpamPayloadKey(
       row.accountId,
       srcMailboxPath,
       destMailboxPath,
@@ -364,7 +395,7 @@ extension _UserActions on EmailRepositoryImpl {
           'src': srcMailboxPath,
           'dest': destMailboxPath,
           if (clearSnooze) 'clearSnooze': true,
-          if (notJunk) notJunkPayloadKey: true,
+          if (spamKey != null) spamKey: true,
           ..._prevSnooze(row),
         }),
       );
@@ -384,7 +415,7 @@ extension _UserActions on EmailRepositoryImpl {
           // [_retryImapMoveByMessageId]) instead of silently no-op'ing (#1048).
           if (row.messageId != null) 'messageId': row.messageId,
           if (clearSnooze) 'clearSnooze': true,
-          if (notJunk) notJunkPayloadKey: true,
+          if (spamKey != null) spamKey: true,
           ..._prevSnooze(row),
         }),
       );
@@ -414,9 +445,13 @@ extension _UserActions on EmailRepositoryImpl {
     );
   }
 
-  /// Whether a move from [src] to [dest] on [accountId] also tags the mail
-  /// `$NotJunk` and drops `$Junk` on the server:
+  /// The payload key that makes a move from [src] to [dest] on [accountId]
+  /// also set the server's spam labels ([spamKeywordsOf]), or null:
   ///
+  /// * Into Junk from anywhere ([junkPayloadKey]): the user says it is
+  ///   spam. The mail gets `$Junk` and loses `$NotJunk`, so the label
+  ///   matches the folder and a filter that learns from the keyword takes
+  ///   it as spam.
   /// * Out of Junk to anywhere but Trash ("Not junk", or filing it by
   ///   hand): the user says it is wanted. Without this the mail keeps the
   ///   `$Junk` the spam filter set, so other clients (and Stalwart's own
@@ -427,21 +462,29 @@ extension _UserActions on EmailRepositoryImpl {
   ///   A mail moved out of Junk earlier by another client may still carry
   ///   `$Junk`, which this drops too.
   ///
-  /// Not from Trash (Stalwart ignores mail in Trash) nor into Junk or Trash.
+  /// Nothing into Trash (deleting says nothing about spam; Stalwart
+  /// ignores mail in Trash), and no ham from Trash to the Archive.
   ///
-  /// Accepted gaps: an Undo after the flush moves the mail back but keeps
-  /// the keywords (removing `$NotJunk` teaches nothing), and a server that
-  /// also learns ham from the move out of Junk may count the mail twice.
-  Future<bool> _moveMarksNotJunk(
+  /// An Undo after the flush is a move of its own: undoing a move into or
+  /// out of Junk relabels the mail the other way.
+  ///
+  /// Accepted gaps: undoing an archive move after the flush keeps
+  /// `$NotJunk` (moving out of the Archive says nothing); undoing a
+  /// misclicked "Spam" after the flush labels the mail ham, not just
+  /// unlabelled; a server that also learns from the move into or out of
+  /// Junk may count the mail twice.
+  Future<String?> _moveSpamPayloadKey(
     String accountId,
     String src,
     String dest,
   ) async {
     final destRole = await _mailboxRole(accountId, dest);
-    if (destRole == 'junk' || destRole == 'trash') return false;
+    if (destRole == 'trash') return null;
     final srcRole = await _mailboxRole(accountId, src);
-    if (srcRole == 'junk') return true;
-    return destRole == 'archive' && srcRole != 'trash';
+    if (destRole == 'junk') return srcRole == 'junk' ? null : junkPayloadKey;
+    if (srcRole == 'junk') return notJunkPayloadKey;
+    if (destRole == 'archive' && srcRole != 'trash') return notJunkPayloadKey;
+    return null;
   }
 
   /// The local part of a move of [row] to [destMailboxPath], after the move

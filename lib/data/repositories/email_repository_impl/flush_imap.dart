@@ -392,7 +392,8 @@ extension _FlushImap on EmailRepositoryImpl {
       // Rows stamped with different UIDVALIDITYs never share a MOVE.
       return (
         key: '$src\u0000$dest\u0000${payload['uidValidity']}'
-            '\u0000${payload[notJunkPayloadKey] == true}',
+            '\u0000${payload[notJunkPayloadKey] == true}'
+            '\u0000${payload[junkPayloadKey] == true}',
         uid: uid,
       );
     } catch (_) {
@@ -543,11 +544,12 @@ extension _FlushImap on EmailRepositoryImpl {
     } catch (e) {
       return (moved: <PendingChangeRow>{}, error: e, moveSent: false);
     }
-    if (payload[notJunkPayloadKey] == true) {
+    if (spamKeywordsOf(payload) case final spam?) {
       try {
-        await _tagImapNotJunk(
+        await _storeImapSpamKeywords(
           client,
           imap.MessageSequence.fromIds(uidOf.values.toList(), isUid: true),
+          spam,
         );
       } catch (e) {
         return (moved: <PendingChangeRow>{}, error: e, moveSent: false);
@@ -690,18 +692,19 @@ extension _FlushImap on EmailRepositoryImpl {
 
   /// What a move with [payload] does to the mail it finds by Message-ID
   /// before the MOVE ([_retryImapMoveByMessageId]): drop the snooze flags,
-  /// tag wanted mail `$NotJunk` and drop `$Junk`. Null when neither applies.
+  /// set the spam labels the move says ([spamKeywordsOf]). Null when
+  /// neither applies.
   Future<void> Function(imap.MessageSequence)? _beforeImapMove(
     imap.ImapClient client,
     Map<String, dynamic> payload,
     _ImapUndoJournal undo,
   ) {
     final clearSnooze = payload['clearSnooze'] == true;
-    final notJunk = payload[notJunkPayloadKey] == true;
-    if (!clearSnooze && !notJunk) return null;
+    final spam = spamKeywordsOf(payload);
+    if (!clearSnooze && spam == null) return null;
     return (s) async {
       if (clearSnooze) await _removeImapSnoozeFlags(client, s, undo: undo);
-      if (notJunk) await _tagImapNotJunk(client, s);
+      if (spam != null) await _storeImapSpamKeywords(client, s, spam);
     };
   }
 
@@ -1309,8 +1312,8 @@ extension _FlushImap on EmailRepositoryImpl {
         if (payload['clearSnooze'] == true) {
           await _removeImapSnoozeFlags(client, seq, undo: undo);
         }
-        if (payload[notJunkPayloadKey] == true) {
-          await _tagImapNotJunk(client, seq);
+        if (spamKeywordsOf(payload) case final spam?) {
+          await _storeImapSpamKeywords(client, seq, spam);
         }
         if (dest == mailboxPath) {
           // The mail is in the destination already: another client moved it
@@ -1467,31 +1470,33 @@ extension _FlushImap on EmailRepositoryImpl {
     }
   }
 
-  /// Adds `$NotJunk` to [seq] in the selected folder and drops `$Junk`
-  /// before a move of wanted mail ([notJunkPayloadKey]: out of Junk, or
-  /// into the Archive), so a spam filter that learns from the keywords
-  /// (Stalwart) takes it as ham and no client labels it spam any more.
+  /// Sets the spam labels [spam] ([spamKeywordsOf]) on [seq] in the
+  /// selected folder before the move: one `UID STORE +FLAGS` with the
+  /// keyword to add, one `UID STORE -FLAGS` with those it contradicts. A
+  /// spam filter that learns from the keywords (Stalwart) takes the mail
+  /// as ham or spam, and every client shows the label the move says.
   /// Best effort: a server that refuses a keyword (a tagged NO [CANNOT] or
   /// the like, or a BAD about the command) gets the move without it; any
   /// other error (lost connection, timeout) fails the change as usual.
   /// Not taken back when the move fails: the next try does it again, and
   /// undoing it teaches the filter nothing.
-  Future<void> _tagImapNotJunk(
+  Future<void> _storeImapSpamKeywords(
     imap.ImapClient client,
     imap.MessageSequence seq,
+    ({List<String> add, List<String> remove}) spam,
   ) async {
-    for (final (keyword, action) in const [
-      (imapNotJunkKeyword, imap.StoreAction.add),
-      (imapJunkKeyword, imap.StoreAction.remove),
+    for (final (keywords, action) in [
+      (spam.add, imap.StoreAction.add),
+      (spam.remove, imap.StoreAction.remove),
     ]) {
       try {
-        await client.uidStore(seq, [keyword], action: action, silent: true);
+        await client.uidStore(seq, keywords, action: action, silent: true);
       } catch (e) {
         if (_isImapConnectionLost(client, e) ||
             !(isImapPermanentRefusal(e) || isImapPermanentBad(e))) {
           rethrow;
         }
-        log('IMAP: STORE ${action.name} $keyword refused, moving anyway: $e');
+        log('IMAP: STORE ${action.name} $keywords refused, moving anyway: $e');
       }
     }
   }
