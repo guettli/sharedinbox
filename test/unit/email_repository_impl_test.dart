@@ -10040,7 +10040,7 @@ void main() {
 
   // ── Blob expiry (TTL) tests ───────────────────────────────────────────────────
 
-  group('wanted mail is tagged \$NotJunk and loses \$Junk', () {
+  group('a move sets the spam labels it says (\$NotJunk / \$Junk)', () {
     Future<void> folders(_Repos r, String accountId) async {
       for (final (path, role) in const [
         ('INBOX', 'inbox'),
@@ -10061,22 +10061,25 @@ void main() {
       }
     }
 
-    for (final (src, dest, tagged) in const [
-      ('INBOX', 'Archive', true),
-      ('Work', 'Archive', true),
+    for (final (src, dest, key) in const [
+      ('INBOX', 'Archive', 'notJunk'),
+      ('Work', 'Archive', 'notJunk'),
       // Out of Junk: "Not junk" must drop the spam label the filter set.
-      ('Junk', 'INBOX', true),
-      ('Junk', 'Archive', true),
-      ('Junk', 'Work', true),
-      ('Junk', 'Trash', false),
-      // Stalwart ignores mail in Trash.
-      ('Trash', 'Archive', false),
-      ('Trash', 'INBOX', false),
-      ('INBOX', 'Work', false),
-      ('INBOX', 'Junk', false),
-      ('Archive', 'Junk', false),
+      ('Junk', 'INBOX', 'notJunk'),
+      ('Junk', 'Archive', 'notJunk'),
+      ('Junk', 'Work', 'notJunk'),
+      ('Junk', 'Trash', null),
+      // Into Junk: the user says spam, the label must say so too.
+      ('INBOX', 'Junk', 'junk'),
+      ('Archive', 'Junk', 'junk'),
+      ('Trash', 'Junk', 'junk'),
+      // Stalwart ignores mail in Trash; deleting says nothing about spam.
+      ('Trash', 'Archive', null),
+      ('Trash', 'INBOX', null),
+      ('INBOX', 'Trash', null),
+      ('INBOX', 'Work', null),
     ]) {
-      test('a move $src -> $dest ${tagged ? 'is' : 'is not'} tagged', () async {
+      test('a move $src -> $dest is tagged ${key ?? 'neither'}', () async {
         final r = _makeRepos();
         await r.accounts.addAccount(_account, 'pw');
         await folders(r, 'acc-1');
@@ -10094,7 +10097,9 @@ void main() {
 
         final change = (await r.db.select(r.db.pendingChanges).get()).single;
         final payload = jsonDecode(change.payload) as Map<String, dynamic>;
-        expect(payload['notJunk'], tagged ? isTrue : isNull);
+        for (final k in const ['notJunk', 'junk']) {
+          expect(payload[k], k == key ? isTrue : isNull, reason: k);
+        }
       });
     }
 
@@ -10130,6 +10135,7 @@ void main() {
         'mailboxIds': {'mbx-archive': true},
         r'keywords/$notjunk': true,
         r'keywords/$junk': null,
+        'keywords/junk': null,
       });
     });
 
@@ -10166,7 +10172,74 @@ void main() {
         'mailboxIds': {'mbx-inbox': true},
         r'keywords/$notjunk': true,
         r'keywords/$junk': null,
+        'keywords/junk': null,
       });
+    });
+
+    test('JMAP: a move into Junk labels the mail spam', () async {
+      final requests = <Map<String, dynamic>>[];
+      final r = _makeRepos(
+        httpClient: _mockJmapEmails(
+          requests: requests,
+          apiResponses: [_emailSetOk()],
+        ),
+      );
+      await r.accounts.addAccount(_jmapAccount, 'pw');
+      await r.db.into(r.db.pendingChanges).insert(
+            PendingChangesCompanion.insert(
+              accountId: 'jmap-1',
+              resourceType: 'Email',
+              resourceId: 'jmap-1:e1',
+              changeType: 'move',
+              payload: jsonEncode({
+                'src': 'mbx-inbox',
+                'dest': 'mbx-junk',
+                'junk': true,
+                'jmapId': 'e1',
+              }),
+              createdAt: DateTime.now(),
+            ),
+          );
+
+      await r.emails.flushPendingChanges('jmap-1', 'pw');
+
+      expect(await r.db.select(r.db.pendingChanges).get(), isEmpty);
+      expect(_emailSetUpdate(requests.last, 'e1'), {
+        'mailboxIds': {'mbx-junk': true},
+        r'keywords/$junk': true,
+        r'keywords/$notjunk': null,
+        'keywords/nonjunk': null,
+      });
+    });
+
+    test('IMAP: a move into Junk stores \$Junk before the MOVE', () async {
+      final spy = SnoozeSpyImapClient();
+      final r = _makeRepos(imapConnect: (_, __, ___) async => spy);
+      await r.accounts.addAccount(_account, 'pw');
+      await r.db.into(r.db.pendingChanges).insert(
+            PendingChangesCompanion.insert(
+              accountId: 'acc-1',
+              resourceType: 'Email',
+              resourceId: 'acc-1:INBOX:5',
+              changeType: 'move',
+              payload: jsonEncode({
+                'uid': 5,
+                'mailboxPath': 'INBOX',
+                'dest': 'Junk',
+                'junk': true,
+              }),
+              createdAt: DateTime.now(),
+            ),
+          );
+
+      await r.emails.flushPendingChanges('acc-1', 'pw');
+
+      expect(spy.calls, [
+        r'store add 5 $Junk',
+        r'store remove 5 $NotJunk NonJunk',
+        'move INBOX:5->Junk',
+      ]);
+      expect(await r.db.select(r.db.pendingChanges).get(), isEmpty);
     });
 
     test('IMAP: the keywords are stored before the MOVE', () async {
@@ -10193,7 +10266,7 @@ void main() {
 
       expect(spy.calls, [
         r'store add 5 $NotJunk',
-        r'store remove 5 $Junk',
+        r'store remove 5 $Junk Junk',
         'move INBOX:5->Archive',
       ]);
       expect(await r.db.select(r.db.pendingChanges).get(), isEmpty);
@@ -10223,7 +10296,7 @@ void main() {
 
       expect(spy.calls, [
         r'store add 5 $NotJunk',
-        r'store remove 5 $Junk',
+        r'store remove 5 $Junk Junk',
         'move Junk:5->INBOX',
       ]);
       expect(await r.db.select(r.db.pendingChanges).get(), isEmpty);
@@ -10267,7 +10340,7 @@ void main() {
 
       expect(spy.calls, [
         r'store add 5,6 $NotJunk',
-        r'store remove 5,6 $Junk',
+        r'store remove 5,6 $Junk Junk',
         'move INBOX:5,6->Archive',
       ]);
     });
@@ -10317,7 +10390,7 @@ void main() {
 
       expect(spy.calls, [
         r'store add 5,6 $NotJunk',
-        r'store remove 5,6 $Junk',
+        r'store remove 5,6 $Junk Junk',
         'move INBOX:5,6->Archive',
         'move INBOX:7,8->Archive',
       ]);
@@ -10372,7 +10445,78 @@ void main() {
 
       await r.emails.flushPendingChanges('acc-1', 'pw');
 
-      expect(spy.calls, [r'store remove 5 $Junk', 'move Junk:5->INBOX']);
+      expect(spy.calls, [r'store remove 5 $Junk Junk', 'move Junk:5->INBOX']);
+      expect(await r.db.select(r.db.pendingChanges).get(), isEmpty);
+    });
+
+    test('IMAP: spam and ham moves never share a batch', () async {
+      final spy = _uidPlusSpy(copyUidSourceToTarget: const {5: 50, 6: 60});
+      final r = _makeRepos(imapConnect: (_, __, ___) async => spy);
+      await r.accounts.addAccount(_account, 'pw');
+      for (final (uid, key) in const [(5, 'junk'), (6, 'notJunk')]) {
+        await r.db.into(r.db.emails).insert(
+              EmailsCompanion.insert(
+                id: 'acc-1:INBOX:$uid',
+                accountId: 'acc-1',
+                mailboxPath: 'INBOX',
+                uid: uid,
+                receivedAt: DateTime(2024),
+                messageId: Value('<m$uid@example.com>'),
+              ),
+            );
+        await r.db.into(r.db.pendingChanges).insert(
+              PendingChangesCompanion.insert(
+                accountId: 'acc-1',
+                resourceType: 'Email',
+                resourceId: 'acc-1:INBOX:$uid',
+                changeType: 'move',
+                payload: jsonEncode({
+                  'uid': uid,
+                  'mailboxPath': 'INBOX',
+                  'dest': 'Work',
+                  'messageId': '<m$uid@example.com>',
+                  key: true,
+                }),
+                createdAt: DateTime.now(),
+              ),
+            );
+      }
+
+      expect(await r.emails.flushPendingChanges('acc-1', 'pw'), 2);
+
+      expect(spy.calls, [
+        r'store add 5 $Junk',
+        r'store remove 5 $NotJunk NonJunk',
+        'move INBOX:5->Work',
+        r'store add 6 $NotJunk',
+        r'store remove 6 $Junk Junk',
+        'move INBOX:6->Work',
+      ]);
+    });
+
+    test('IMAP: a refused \$Junk does not stop the move into Junk', () async {
+      final spy = _NoKeywordsImapClient();
+      final r = _makeRepos(imapConnect: (_, __, ___) async => spy);
+      await r.accounts.addAccount(_account, 'pw');
+      await r.db.into(r.db.pendingChanges).insert(
+            PendingChangesCompanion.insert(
+              accountId: 'acc-1',
+              resourceType: 'Email',
+              resourceId: 'acc-1:INBOX:5',
+              changeType: 'move',
+              payload: jsonEncode({
+                'uid': 5,
+                'mailboxPath': 'INBOX',
+                'dest': 'Junk',
+                'junk': true,
+              }),
+              createdAt: DateTime.now(),
+            ),
+          );
+
+      await r.emails.flushPendingChanges('acc-1', 'pw');
+
+      expect(spy.movedToMailbox, 'Junk');
       expect(await r.db.select(r.db.pendingChanges).get(), isEmpty);
     });
 
