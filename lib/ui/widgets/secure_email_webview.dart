@@ -99,6 +99,11 @@ class _SecureEmailWebViewState extends ConsumerState<SecureEmailWebView> {
   WebViewController? _controller;
   double _height = 300;
 
+  /// Whether text in the mail is selected; then the WebView takes every
+  /// gesture ([emailWebViewGestureRecognizers]), so the selection handles
+  /// can be dragged (#1475).
+  bool _selecting = false;
+
   @override
   void initState() {
     super.initState();
@@ -112,10 +117,20 @@ class _SecureEmailWebViewState extends ConsumerState<SecureEmailWebView> {
       // dark mode (issue #861).
       unawaited(c.setBackgroundColor(Colors.white));
       unawaited(
+        c.addJavaScriptChannel(
+          emailSelectionChannel,
+          onMessageReceived: (message) {
+            final selecting = message.message == '1';
+            if (selecting == _selecting || !mounted) return;
+            setState(() => _selecting = selecting);
+          },
+        ),
+      );
+      unawaited(
         c.setNavigationDelegate(
           NavigationDelegate(
             onNavigationRequest: _handleNavigation,
-            onPageFinished: _measureHeight,
+            onPageFinished: _onPageFinished,
           ),
         ),
       );
@@ -141,6 +156,17 @@ class _SecureEmailWebViewState extends ConsumerState<SecureEmailWebView> {
         widget.htmlBody,
         loadRemoteImages: widget.loadRemoteImages,
       );
+
+  Future<void> _onPageFinished(String url) async {
+    // A new document has no selection; the listener is per document.
+    if (_selecting && mounted) setState(() => _selecting = false);
+    try {
+      await _controller!.runJavaScript(emailSelectionListenerJs);
+    } catch (_) {
+      // WebView gone; nothing to watch.
+    }
+    await _measureHeight(url);
+  }
 
   Future<void> _measureHeight(String _) async {
     try {
@@ -229,6 +255,7 @@ class _SecureEmailWebViewState extends ConsumerState<SecureEmailWebView> {
         params: emailWebViewWidgetCreationParams(
           _controller!.platform,
           platform: defaultTargetPlatform,
+          selecting: _selecting,
         ),
       ),
     );
@@ -271,8 +298,10 @@ double clampEmailHeight(double h) =>
 PlatformWebViewWidgetCreationParams emailWebViewWidgetCreationParams(
   PlatformWebViewController controller, {
   required TargetPlatform platform,
+  bool selecting = false,
 }) {
-  final gestureRecognizers = emailWebViewGestureRecognizers();
+  final gestureRecognizers =
+      emailWebViewGestureRecognizers(selecting: selecting);
   if (platform == TargetPlatform.android) {
     return AndroidWebViewWidgetCreationParams(
       controller: controller,
@@ -286,15 +315,52 @@ PlatformWebViewWidgetCreationParams emailWebViewWidgetCreationParams(
   );
 }
 
+/// Name of the JavaScript channel the mail document reports its text
+/// selection on: `"1"` when text is selected, `"0"` when not.
+@visibleForTesting
+const String emailSelectionChannel = 'SharedInboxSelection';
+
+/// Run after each page load (page scripts are blocked by the CSP, scripts of
+/// the app are not): reports on [emailSelectionChannel] whenever the
+/// document's selection starts or ends.
+@visibleForTesting
+const String emailSelectionListenerJs = """
+(function () {
+  if (window.__sharedInboxSelection) return;
+  window.__sharedInboxSelection = true;
+  var last = '0';
+  document.addEventListener('selectionchange', function () {
+    var s = document.getSelection();
+    var now = s && !s.isCollapsed ? '1' : '0';
+    if (now === last) return;
+    last = now;
+    $emailSelectionChannel.postMessage(now);
+  });
+})();
+""";
+
 /// Gesture recognizers registered on the email [WebViewWidget].
 ///
 /// Without a long-press recognizer the surrounding scrollable detail screen
 /// wins the gesture arena, so the WebView never receives the long-press that
 /// starts a text selection and HTML email text cannot be selected (issue
-/// #462). Only the long-press is claimed here — vertical scroll drags still
-/// bubble up to the parent scroll view.
+/// #462). Otherwise only the long-press is claimed: vertical drags still
+/// scroll the detail screen, horizontal ones still swipe to the next mail.
+///
+/// While text is [selecting] the WebView claims every gesture: dragging a
+/// selection handle is a drag, which the scroll view or the swipe would
+/// otherwise win, cancelling it in the WebView, so a selection could not be
+/// extended or moved (#1475). A tap that clears the selection hands the
+/// gestures back.
 @visibleForTesting
-Set<Factory<OneSequenceGestureRecognizer>> emailWebViewGestureRecognizers() {
+Set<Factory<OneSequenceGestureRecognizer>> emailWebViewGestureRecognizers({
+  bool selecting = false,
+}) {
+  if (selecting) {
+    return const {
+      Factory<OneSequenceGestureRecognizer>(EagerGestureRecognizer.new),
+    };
+  }
   return const {
     Factory<OneSequenceGestureRecognizer>(LongPressGestureRecognizer.new),
   };
