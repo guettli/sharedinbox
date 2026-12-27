@@ -75,4 +75,71 @@ void main() {
       expect(find.byIcon(Icons.attach_file), findsNothing);
     });
   });
+
+  group('ThreadTile folder link (#1473)', () {
+    Future<(List<String>, List<String>)> pumpWithFolder(
+      WidgetTester tester,
+    ) async {
+      final mailTaps = <String>[];
+      final folderTaps = <String>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ThreadTile(
+              thread: _thread(),
+              onTap: () => mailTaps.add('mail'),
+              locationLabel: 'Thomas JMAP',
+              folderLabel: 'Inbox',
+              onFolderTap: () => folderTaps.add('folder'),
+            ),
+          ),
+        ),
+      );
+      return (mailTaps, folderTaps);
+    }
+
+    testWidgets('a tap on the account part opens the folder choice', (
+      tester,
+    ) async {
+      final (mailTaps, folderTaps) = await pumpWithFolder(tester);
+      await tester.tap(find.text('Thomas JMAP • '));
+      expect(folderTaps, ['folder']);
+      expect(mailTaps, isEmpty);
+    });
+
+    testWidgets('a tap just below the folder name still hits the folder', (
+      tester,
+    ) async {
+      final (mailTaps, folderTaps) = await pumpWithFolder(tester);
+      final text = tester.getRect(find.text('Inbox'));
+      await tester.tapAt(Offset(text.center.dx, text.bottom + 5));
+      expect(folderTaps, ['folder']);
+      expect(mailTaps, isEmpty);
+    });
+
+    testWidgets('the target is at least 32 logical pixels high', (
+      tester,
+    ) async {
+      await pumpWithFolder(tester);
+      final target =
+          tester.getSize(find.byKey(const ValueKey('thread-tile-folder')));
+      expect(target.height, greaterThanOrEqualTo(32));
+    });
+
+    testWidgets('without onFolderTap the line is plain text', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ThreadTile(
+              thread: _thread(),
+              onTap: () {},
+              locationLabel: 'Thomas JMAP',
+              folderLabel: 'Inbox',
+            ),
+          ),
+        ),
+      );
+      expect(find.byKey(const ValueKey('thread-tile-folder')), findsNothing);
+    });
+  });
 }
