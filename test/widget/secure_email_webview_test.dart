@@ -151,6 +151,38 @@ void main() {
       addTearDown(recognizer.dispose);
       expect(recognizer, isA<LongPressGestureRecognizer>());
     });
+
+    // Dragging a selection handle is a drag: with only the long-press
+    // claimed, the scroll view or the swipe to the next mail won it and the
+    // WebView got a cancel, so the selection could not be extended (#1475).
+    test('claims every gesture while text is selected', () {
+      final recognizers = emailWebViewGestureRecognizers(selecting: true);
+      expect(recognizers, hasLength(1));
+      final recognizer = recognizers.single.constructor();
+      addTearDown(recognizer.dispose);
+      expect(recognizer, isA<EagerGestureRecognizer>());
+    });
+
+    test('the creation params follow the selection', () {
+      final params = emailWebViewWidgetCreationParams(
+        _FakePlatformWebViewController(),
+        platform: TargetPlatform.android,
+        selecting: true,
+      );
+      final recognizer = params.gestureRecognizers.single.constructor();
+      addTearDown(recognizer.dispose);
+      expect(recognizer, isA<EagerGestureRecognizer>());
+    });
+  });
+
+  group('emailSelectionListenerJs', () {
+    test('reports on the channel the WebView listens to', () {
+      expect(
+        emailSelectionListenerJs,
+        contains('$emailSelectionChannel.postMessage'),
+      );
+      expect(emailSelectionListenerJs, contains("'selectionchange'"));
+    });
   });
 
   group('buildLinkDialogSpans', () {
