@@ -611,17 +611,11 @@ class MailObjectStoreImap extends MailObjectStoreBase {
     bool scan = false,
   }) async {
     final uids = <int>{};
-    for (final criteria in messageIdSearchCriteria(messageId)) {
-      try {
-        final found = await client.uidSearchMessages(searchCriteria: criteria);
-        final hits = found.matchingSequence?.toList() ?? const <int>[];
-        uids.addAll(hits);
-        if (hits.isNotEmpty) break;
-      } catch (e) {
-        // A server refusing HEADER search: the index answers.
-        if (isImapConnectionLost(e)) rethrow;
-        break;
-      }
+    try {
+      uids.addAll(await uidsByMessageId(client, messageId));
+    } catch (e) {
+      // A server refusing HEADER search: the index answers.
+      if (isImapConnectionLost(e)) rethrow;
     }
     if (uids.isEmpty && scan) {
       final serverUids = (await client.uidSearchMessages(searchCriteria: 'ALL'))

@@ -16,6 +16,7 @@ import 'package:sharedinbox/data/db/database.dart';
 import 'package:sharedinbox/data/imap/imap_client_factory.dart';
 import 'package:sharedinbox/data/imap/imap_errors.dart';
 import 'package:sharedinbox/data/imap/imap_expunge.dart';
+import 'package:sharedinbox/data/imap/message_id_search.dart';
 import 'package:sharedinbox/data/imap/missing_folder.dart';
 import 'package:sharedinbox/data/jmap/jmap_client.dart';
 
@@ -958,13 +959,7 @@ class NoteRepositoryImpl implements NoteRepository {
   ) async {
     final uids = <int>{};
     try {
-      final found = (await client.uidSearchMessages(
-            searchCriteria: 'HEADER $_headerNoteId "${row.id}"',
-          ))
-              .matchingSequence
-              ?.toList() ??
-          const <int>[];
-      uids.addAll(found);
+      uids.addAll(await uidsByHeader(client, _headerNoteId, row.id));
     } catch (e) {
       // A server refusing HEADER search: fall back to the cached UID.
       if (isImapConnectionLost(e)) rethrow;

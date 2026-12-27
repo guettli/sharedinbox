@@ -4313,7 +4313,7 @@ void main() {
       final change = (await r.db.select(r.db.pendingChanges).get()).single;
       expect(change.state, 'failed');
       expect(change.lastError, contains('UIDVALIDITY'));
-      expect(client.lastSearchCriteria, contains('m@example.com'));
+      expect(client.searches, contains(contains('m@example.com')));
     });
 
     test('a batched move with a changed UIDVALIDITY is re-resolved per row',
