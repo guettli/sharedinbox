@@ -166,8 +166,10 @@ class ThreadTile extends StatelessWidget {
 
   /// Builds the location subtitle line. A plain [locationLabel] renders as a
   /// single line; when [folderLabel] is present the account part and the
-  /// folder part sit side by side, and the folder becomes an underlined tap
-  /// target when [onFolderTap] is wired (#844).
+  /// folder part sit side by side, and the folder is underlined when
+  /// [onFolderTap] is wired (#844). Then the whole line, account part and
+  /// vertical padding included, is the tap target: the folder name alone was
+  /// a few pixels high, so a tap meant for it opened the mail (#1473).
   Widget _buildLocationLine(BuildContext context) {
     final style = Theme.of(context).textTheme.bodySmall?.copyWith(
           color: Theme.of(context).colorScheme.primary,
@@ -180,15 +182,7 @@ class ThreadTile extends StatelessWidget {
         style: style,
       );
     }
-    final folderText = Text(
-      folderLabel!,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: onFolderTap == null
-          ? style
-          : style?.copyWith(decoration: TextDecoration.underline),
-    );
-    return Row(
+    final line = Row(
       children: [
         if (locationLabel != null)
           Flexible(
@@ -200,11 +194,26 @@ class ThreadTile extends StatelessWidget {
             ),
           ),
         Flexible(
-          child: onFolderTap == null
-              ? folderText
-              : InkWell(onTap: onFolderTap, child: folderText),
+          child: Text(
+            folderLabel!,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: onFolderTap == null
+                ? style
+                : style?.copyWith(decoration: TextDecoration.underline),
+          ),
         ),
       ],
+    );
+    final tap = onFolderTap;
+    if (tap == null) return line;
+    return InkWell(
+      key: const ValueKey('thread-tile-folder'),
+      onTap: tap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+        child: line,
+      ),
     );
   }
 }
