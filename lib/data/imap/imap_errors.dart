@@ -3,6 +3,14 @@ import 'dart:io' show IOException;
 
 import 'package:enough_mail/enough_mail.dart' show ImapClient, ImapException;
 
+/// The server accepted the connection and then sent no IMAP greeting within
+/// [timeLimit]. Unlike a timed-out TCP/TLS connect (see
+/// `rethrowConnectError`), the server *was* reached, so this stays a timeout.
+class ImapGreetingTimeoutException extends TimeoutException {
+  ImapGreetingTimeoutException(String host, Duration timeLimit)
+      : super('No IMAP greeting from $host', timeLimit);
+}
+
 /// Returns true when [error] looks like an IMAP "this resource does not
 /// exist" failure — typically the server rejecting `SELECT`, `STORE`, `MOVE`
 /// or `COPY` with `NO [NONEXISTENT]` or `NO [TRYCREATE]` (RFC 3501 §7.1,

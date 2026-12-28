@@ -1,4 +1,8 @@
+import 'dart:async' show TimeoutException;
 import 'dart:io' show SocketException;
+
+import 'package:sharedinbox/data/imap/imap_errors.dart'
+    show ImapGreetingTimeoutException;
 
 /// Wraps a low-level TLS handshake failure (typically from `dart:io`) into a
 /// message that points the user at the most likely fix: a TLS-mode mismatch
@@ -100,8 +104,10 @@ bool isTlsConfigError(Object error) =>
 /// device's own source port, not the server's. Shown as is in the Outbox, it
 /// pointed the user at a port they never configured. A [SocketException] is
 /// rethrown as one again, so retry and offline handling still recognise it,
-/// but as "Could not connect to host:port" plus the OS error. Anything else
-/// goes on to [rethrowAsTlsHint].
+/// but as "Could not connect to host:port" plus the OS error. A connect that
+/// timed out becomes such a [SocketException] too (see below); a missing
+/// greeting ([ImapGreetingTimeoutException]) and anything else go on to
+/// [rethrowAsTlsHint].
 ///
 /// Call it after any connect retries: the retry decision looks at the
 /// original exception.
@@ -119,6 +125,27 @@ Never rethrowConnectError(
         os != null && os.message == error.message ? '' : ': ${error.message}';
     Error.throwWithStackTrace(
       SocketException('Could not connect to $host:$port$detail', osError: os),
+      stack,
+    );
+  }
+  // enough_mail bounds the TCP/TLS connect with a plain `Future.timeout`
+  // ("TimeoutException after 0:00:20: Future not completed"). The server was
+  // never reached — packets dropped on the way, typically a weak or switching
+  // mobile network — so it is a connect failure, not a slow server: as a
+  // SocketException it reads "Could not reach the mail server" and counts as
+  // offline instead of "the server was reached but did not answer in time".
+  // A missing greeting after an accepted connection stays a timeout. With
+  // implicit TLS the bound also covers the handshake, so a TLS handshake that
+  // stalls after the TCP connect lands here as well; from the phone that
+  // looks the same as a dropped path.
+  //
+  // The text avoids "timed out": the Outbox's `queuedSendReason` reads that
+  // as a slow server.
+  if (error is TimeoutException && error is! ImapGreetingTimeoutException) {
+    final limit = error.duration;
+    final within = limit == null ? '' : ' within ${limit.inSeconds}s';
+    Error.throwWithStackTrace(
+      SocketException('Could not connect to $host:$port: no answer$within'),
       stack,
     );
   }
