@@ -3,8 +3,11 @@
 // device's own source port, so the user was pointed at a port they never
 // configured instead of the SMTP port they had typed wrong.
 
+import 'dart:async';
 import 'dart:io';
 
+import 'package:sharedinbox/core/utils/format_utils.dart';
+import 'package:sharedinbox/data/imap/imap_errors.dart';
 import 'package:sharedinbox/data/imap/tls_error.dart';
 import 'package:test/test.dart';
 
@@ -61,6 +64,36 @@ void main() {
     final (_, st) =
         caughtWithStack(const SocketException('Connection refused'));
     expect(st, same(stack));
+  });
+
+  // A Sync Entry read "The mail server was reached but did not answer in
+  // time" for three connect attempts that never got past TCP/TLS.
+  test('a timed-out connect is a socket error, not a slow server', () {
+    final e = caught(
+      TimeoutException('Future not completed', const Duration(seconds: 20)),
+    );
+    expect(e, isA<SocketException>());
+    expect(
+      e.toString(),
+      'SocketException: Could not connect to localhost:1026: no answer '
+      'within 20s',
+    );
+  });
+
+  test('the Outbox reads a timed-out connect as unreachable', () {
+    final e = caught(
+      TimeoutException('Future not completed', const Duration(seconds: 20)),
+    );
+    expect(
+      queuedSendReason(e.toString()),
+      startsWith('Could not reach the mail server.'),
+    );
+  });
+
+  test('a missing greeting stays a timeout', () {
+    final original =
+        ImapGreetingTimeoutException('localhost', const Duration(seconds: 45));
+    expect(caught(original), same(original));
   });
 
   test('TLS failures still get their hint', () {

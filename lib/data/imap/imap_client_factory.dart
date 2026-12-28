@@ -35,23 +35,17 @@ const _connectRetryDelays = [
 /// True when [e] is a transient socket/DNS failure worth retrying at the
 /// connect layer. TLS and auth errors are permanent for the current config and
 /// must not be retried — they flow on to [rethrowAsTlsHint] / login instead.
-/// Neither is a missing greeting ([_GreetingTimeoutException]): the server
+/// Neither is a missing greeting ([ImapGreetingTimeoutException]): the server
 /// accepted the connection and then stayed silent for the whole bound, which
 /// a retry a second later will not change — it only multiplies the wait.
 bool _isTransientConnectError(Object e) =>
     e is SocketException ||
-    (e is TimeoutException && e is! _GreetingTimeoutException);
+    (e is TimeoutException && e is! ImapGreetingTimeoutException);
 
 /// True when [e] is a missing server greeting: the server accepted the
 /// connection and stayed silent for the whole bound. A retry will not
 /// change that, it only multiplies the wait.
-bool isImapGreetingTimeout(Object e) => e is _GreetingTimeoutException;
-
-/// No server greeting within [_imapGreetingTimeout].
-class _GreetingTimeoutException extends TimeoutException {
-  _GreetingTimeoutException(String host)
-      : super('No IMAP greeting from $host', _imapGreetingTimeout);
-}
+bool isImapGreetingTimeout(Object e) => e is ImapGreetingTimeoutException;
 
 /// Runs [connect] (a raw `connectToServer` call), retrying a bounded number of
 /// times when the failure is a transient socket/DNS error. The last failure is
@@ -247,7 +241,10 @@ Future<void> _connectBounded(
         // Not retried (see [_isTransientConnectError]), so this cannot
         // close a later attempt's socket.
         unawaited(client.disconnect());
-        throw _GreetingTimeoutException(account.imapHost);
+        throw ImapGreetingTimeoutException(
+          account.imapHost,
+          _imapGreetingTimeout,
+        );
       },
     );
   } finally {
