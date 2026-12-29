@@ -123,6 +123,7 @@ class EmailRepositoryImpl implements EmailRepository {
     OutboxRepository? outbox,
     AppLogger? appLogger,
     Duration sendOperationTimeout = const Duration(seconds: 50),
+    Duration? connectOperationTimeout,
     DateTime Function() now = DateTime.now,
     EmailIdGenerator newId = newEmailId,
     OverlayConsistencySampler? consistencySampler,
@@ -141,7 +142,9 @@ class EmailRepositoryImpl implements EmailRepository {
         _state = EmailStateWriter(db, appLogger: appLogger, now: now),
         _mailboxState = MailboxStateWriter(db, appLogger: appLogger, now: now),
         _consistencySampler = consistencySampler,
-        _sendOperationTimeout = sendOperationTimeout;
+        _sendOperationTimeout = sendOperationTimeout,
+        _connectOperationTimeout = connectOperationTimeout ??
+            sendOperationTimeout + connectRetryBudget;
 
   final AppDatabase _db;
   final AccountRepository _accounts;
@@ -174,6 +177,19 @@ class EmailRepositoryImpl implements EmailRepository {
   /// hang anywhere along the send pipeline fails fast instead of running
   /// out the wall clock (surfaced by the nightly chaos monkey at #191/#193).
   final Duration _sendOperationTimeout;
+
+  /// Bound on the SMTP connect + login of a send. It allows the connect
+  /// retries their full [connectRetryBudget] on top of
+  /// [_sendOperationTimeout] for greeting and login: with the plain 50s,
+  /// three 20s connect attempts on a dead path were cut short and a queued
+  /// mail read "SMTP connect/auth timed out" instead of "could not reach the
+  /// mail server".
+  ///
+  /// Not used for the IMAP connect of the Sent copy: that runs after the mail
+  /// went out but before its outbox row is deleted, so a longer wait there
+  /// widens the window in which a killed app sends the mail again, for an
+  /// error that is only logged.
+  final Duration _connectOperationTimeout;
 
   // Lives as long as the repository; never closed (as before the split,
   // when its uses in the same class kept the lint quiet).

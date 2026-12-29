@@ -1,6 +1,7 @@
 import 'dart:async' show TimeoutException;
 import 'dart:io' show SocketException;
 
+import 'package:sharedinbox/core/net/server_unreachable_exception.dart';
 import 'package:sharedinbox/data/imap/imap_errors.dart'
     show ImapGreetingTimeoutException;
 
@@ -103,8 +104,9 @@ bool isTlsConfigError(Object error) =>
 /// refused …, address = localhost, port = 38920`, where the port is this
 /// device's own source port, not the server's. Shown as is in the Outbox, it
 /// pointed the user at a port they never configured. A [SocketException] is
-/// rethrown as one again, so retry and offline handling still recognise it,
-/// but as "Could not connect to host:port" plus the OS error. A connect that
+/// rethrown as a [ServerUnreachableException] (still a [SocketException], so
+/// offline handling recognises it), as "Could not connect to host:port" plus
+/// the OS error. A connect that
 /// timed out becomes such a [SocketException] too (see below); a missing
 /// greeting ([ImapGreetingTimeoutException]) and anything else go on to
 /// [rethrowAsTlsHint].
@@ -124,7 +126,10 @@ Never rethrowConnectError(
     final detail =
         os != null && os.message == error.message ? '' : ': ${error.message}';
     Error.throwWithStackTrace(
-      SocketException('Could not connect to $host:$port$detail', osError: os),
+      ServerUnreachableException(
+        'Could not connect to $host:$port$detail',
+        osError: os,
+      ),
       stack,
     );
   }
@@ -145,7 +150,9 @@ Never rethrowConnectError(
     final limit = error.duration;
     final within = limit == null ? '' : ' within ${limit.inSeconds}s';
     Error.throwWithStackTrace(
-      SocketException('Could not connect to $host:$port: no answer$within'),
+      ServerUnreachableException(
+        'Could not connect to $host:$port: no answer$within',
+      ),
       stack,
     );
   }

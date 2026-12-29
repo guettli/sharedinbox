@@ -399,7 +399,7 @@ extension _Send on EmailRepositoryImpl {
         account,
         _effectiveUsername(account),
         password,
-      ).timeout(_sendOperationTimeout),
+      ).timeout(_connectOperationTimeout),
       timing: timing,
     );
     try {

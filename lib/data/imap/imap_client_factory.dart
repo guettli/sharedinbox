@@ -32,6 +32,21 @@ const _connectRetryDelays = [
   Duration(milliseconds: 1500),
 ];
 
+/// Bound on one TCP/TLS connect: enough_mail's default `connectToServer`
+/// timeout (the lint forbids passing the default explicitly). Keep in step
+/// with enough_mail when upgrading it; a test pins the budget.
+const connectAttemptTimeout = Duration(seconds: 20);
+
+/// How long [connectWithRetry] takes when every attempt runs into
+/// [connectAttemptTimeout] (a dead network path): three attempts plus the
+/// delays between them, about 62s. A caller bounding a whole connect must
+/// allow at least this, or its own timeout cuts the last attempt short and
+/// reports "timed out" instead of "could not reach the server".
+final connectRetryBudget = _connectRetryDelays.fold(
+  connectAttemptTimeout * (_connectRetryDelays.length + 1),
+  (total, delay) => total + delay,
+);
+
 /// True when [e] is a transient socket/DNS failure worth retrying at the
 /// connect layer. TLS and auth errors are permanent for the current config and
 /// must not be retried — they flow on to [rethrowAsTlsHint] / login instead.

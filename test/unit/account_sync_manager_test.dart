@@ -8,6 +8,8 @@ import 'package:sharedinbox/core/models/account.dart';
 import 'package:sharedinbox/core/models/email.dart'
     show ImapMailboxState, SyncEmailsResult;
 import 'package:sharedinbox/core/models/mailbox.dart';
+import 'package:sharedinbox/core/net/connection_lost_exception.dart';
+import 'package:sharedinbox/core/net/server_unreachable_exception.dart';
 import 'package:sharedinbox/core/repositories/account_repository.dart';
 import 'package:sharedinbox/core/repositories/app_log_repository.dart';
 import 'package:sharedinbox/core/repositories/email_repository.dart';
@@ -710,6 +712,97 @@ void main() {
         reason: 'an unresponsive server costs one extra wait, not one per '
             'folder',
       );
+    });
+
+    test('an unreachable server stops the cycle\'s remaining folders',
+        () async {
+      final syncLog = _RecordingSyncLog();
+      final emails = _OneFolderFailsEmailRepository(
+        failingPath: 'Archive',
+        error: const ServerUnreachableException(
+          'Could not connect to mail.example.com:993: no answer within 20s',
+        ),
+      );
+      final m = AccountSyncManager(
+        _OkAccountRepository(),
+        _ThreeFolderMailboxRepository(),
+        emails,
+        syncLog: syncLog,
+      );
+      m.start();
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      m.dispose();
+
+      // Each folder would wait out the full connect budget again.
+      final nextCycle = emails.attempted.indexOf('INBOX', 1);
+      expect(
+        nextCycle == -1
+            ? emails.attempted
+            : emails.attempted.sublist(0, nextCycle),
+        ['INBOX', 'Archive'],
+      );
+      final message = syncLog.firstFailure[#errorMessage] as String;
+      expect(message, contains('2 of 3 folders failed (Archive, Sent)'));
+      expect(message, contains('Could not reach the mail server'));
+      final stats = (syncLog.firstFailure[#mailboxStats] as List)
+          .cast<MailboxSyncStats>();
+      expect(
+        stats.where((s) => s.failed).map((s) => s.mailboxPath),
+        ['Archive', 'Sent'],
+      );
+    });
+
+    for (final (name, error) in [
+      (
+        'a connection lost mid-sync',
+        const ConnectionLostException('Software caused abort'),
+      ),
+      (
+        'a reset socket mid-request (JMAP keep-alive)',
+        const SocketException('Connection reset by peer'),
+      ),
+    ]) {
+      test('$name still tries the next folder', () async {
+        final emails = _OneFolderFailsEmailRepository(
+          failingPath: 'Archive',
+          error: error,
+        );
+        final m = AccountSyncManager(
+          _OkAccountRepository(),
+          _ThreeFolderMailboxRepository(),
+          emails,
+          syncLog: _RecordingSyncLog(),
+        );
+        m.start();
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+        m.dispose();
+
+        expect(emails.attempted.take(3), ['INBOX', 'Archive', 'Sent']);
+      });
+    }
+
+    test('an unreachable first folder is a total outage, logged offline',
+        () async {
+      final syncLog = _RecordingSyncLog();
+      final m = AccountSyncManager(
+        _OkAccountRepository(),
+        _ThreeFolderMailboxRepository(),
+        _OneFolderFailsEmailRepository(
+          failingPath: 'INBOX',
+          error: const ServerUnreachableException(
+            'Could not connect to mail.example.com:993: no answer within 20s',
+          ),
+        ),
+        syncLog: syncLog,
+      );
+      m.start();
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      m.dispose();
+
+      final message = syncLog.firstFailure[#errorMessage] as String;
+      expect(message, isNot(contains('folders failed')));
+      expect(message, contains('Could not reach the mail server'));
+      expect(syncLog.firstFailure[#offline], isTrue);
     });
 
     test('never mail-syncs an app data folder (#1364)', () async {

@@ -10,6 +10,7 @@ import 'package:sharedinbox/core/models/email.dart'
 import 'package:sharedinbox/core/models/mailbox.dart'
     show Mailbox, isAppDataFolder, isDuplicateOfOtherFolders;
 import 'package:sharedinbox/core/net/connection_lost_exception.dart';
+import 'package:sharedinbox/core/net/server_unreachable_exception.dart';
 import 'package:sharedinbox/core/repositories/account_repository.dart';
 import 'package:sharedinbox/core/repositories/app_log_repository.dart';
 import 'package:sharedinbox/core/repositories/draft_repository.dart';
@@ -1948,7 +1949,9 @@ class _FolderSyncOutcome {
   final List<_MailboxFailure> failures;
 
   /// Folders actually entered — excludes the ones skipped as duplicates, and
-  /// the ones never reached because the loop was cancelled.
+  /// the ones never reached because the loop was cancelled. Includes the
+  /// folders not tried after a failed connect: they count as failed, so a
+  /// cycle whose first connect failed is a total outage.
   final int attempted;
 
   /// Whether the loop stopped early because the account's sync loop was told
@@ -1992,6 +1995,17 @@ Future<_FolderSyncOutcome> _syncFolders({
   // costs one extra wait per cycle, not one per folder. The folder's
   // duration covers both attempts.
   var retryTimeouts = true;
+  // Set once a folder failed because connecting failed: the server could not
+  // be reached ([ServerUnreachableException]: DNS, refused or timed-out
+  // connect, after the connect retries) or accepted the connection and never
+  // greeted. Every folder opens its own connection, and on a dead path each
+  // costs the full connect budget (three attempts of 20s; 45s for a missing
+  // greeting), so the rest of the cycle is not tried: those folders fail
+  // with the same cause right away. A socket error in the middle of a
+  // request (a connection lost mid-sync, a reset JMAP keep-alive socket)
+  // does not count — the next folder reconnects and usually gets through.
+  Object? unreachable;
+  StackTrace? unreachableStack;
 
   for (final mailbox in mailboxes) {
     if (!isRunning()) {
@@ -2008,6 +2022,24 @@ Future<_FolderSyncOutcome> _syncFolders({
     if (mailbox.isLocal) continue;
     attempted++;
     final mailboxStart = DateTime.now();
+    if (unreachable != null) {
+      failures.add(
+        _MailboxFailure(mailbox.displayPath, unreachable, unreachableStack!),
+      );
+      mailboxStats.add(
+        MailboxSyncStats(
+          mailboxPath: mailbox.path,
+          mailboxName: mailbox.name,
+          mailboxDisplayPath: mailbox.displayPath,
+          fetched: 0,
+          skipped: 0,
+          bytesTransferred: 0,
+          duration: Duration.zero,
+          error: syncErrorMessage(unreachable),
+        ),
+      );
+      continue;
+    }
     Future<SyncEmailsResult> syncWithRetry() async {
       try {
         return await syncEmails(accountId, mailbox.path);
@@ -2047,6 +2079,12 @@ Future<_FolderSyncOutcome> _syncFolders({
       // One folder must not stop the folders behind it from being tried, nor
       // discard what earlier folders already synced (#967).
       failures.add(_MailboxFailure(mailbox.displayPath, e, st));
+      if (e is ServerUnreachableException || isImapGreetingTimeout(e)) {
+        log('sync: ${mailbox.displayPath} could not connect ($e), not trying '
+            'the remaining folders this cycle');
+        unreachable = e;
+        unreachableStack = st;
+      }
       // Listed too, so the per-folder table accounts for every folder the
       // cycle tried — a failed one used to be missing from it.
       mailboxStats.add(
