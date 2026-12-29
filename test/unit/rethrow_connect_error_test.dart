@@ -6,6 +6,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:sharedinbox/core/net/server_unreachable_exception.dart';
 import 'package:sharedinbox/core/utils/format_utils.dart';
 import 'package:sharedinbox/data/imap/imap_errors.dart';
 import 'package:sharedinbox/data/imap/tls_error.dart';
@@ -34,7 +35,7 @@ void main() {
     );
 
     // Still a SocketException, so retries and offline handling see it.
-    expect(e, isA<SocketException>());
+    expect(e, isA<ServerUnreachableException>());
     final s = e as SocketException;
     expect(s.osError?.errorCode, 111);
     expect(
@@ -72,7 +73,7 @@ void main() {
     final e = caught(
       TimeoutException('Future not completed', const Duration(seconds: 20)),
     );
-    expect(e, isA<SocketException>());
+    expect(e, isA<ServerUnreachableException>());
     expect(
       e.toString(),
       'SocketException: Could not connect to localhost:1026: no answer '

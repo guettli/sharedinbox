@@ -20,6 +20,8 @@ import 'package:sharedinbox/core/repositories/email_repository.dart'
     show SendNowOutcome, deleteExpectedMailboxZoneKey;
 import 'package:sharedinbox/core/services/app_logger.dart';
 import 'package:sharedinbox/data/db/database.dart' hide Account, Email;
+import 'package:sharedinbox/data/imap/imap_client_factory.dart'
+    show connectRetryBudget;
 import 'package:sharedinbox/data/imap/object_id.dart';
 import 'package:sharedinbox/data/imap/object_id_fetch.dart';
 import 'package:sharedinbox/data/imap/preview_fetch.dart';
@@ -344,6 +346,7 @@ FetchPreviewSnippetsFn _snippetsFor(Map<int, _PreviewTestMessage> messages) =>
   FetchObjectIdsFn? fetchObjectIds,
   FetchPreviewSnippetsFn? fetchPreviewSnippets,
   Duration? sendOperationTimeout,
+  Duration? connectOperationTimeout,
   AppLogger? appLogger,
 }) {
   final db = openTestDatabase();
@@ -358,6 +361,9 @@ FetchPreviewSnippetsFn _snippetsFor(Map<int, _PreviewTestMessage> messages) =>
     fetchPreviewSnippets: fetchPreviewSnippets ?? _noPreviewSnippets,
     httpClient: httpClient,
     sendOperationTimeout: sendOperationTimeout ?? const Duration(seconds: 50),
+    // A short send bound in a test bounds the connect too, unless the test
+    // sets its own.
+    connectOperationTimeout: connectOperationTimeout ?? sendOperationTimeout,
     appLogger: appLogger,
   );
   return (db: db, accounts: accounts, emails: emails);
@@ -11427,6 +11433,34 @@ void main() {
         r.emails.sendEmail('acc-1', draft),
         throwsA(isA<TimeoutException>()),
       );
+    });
+
+    test('a connect may take longer than one send operation', () async {
+      // Three 20s connect attempts on a dead path outlast the 50s send
+      // bound; the connect's own "could not reach" must win over a
+      // "SMTP connect/auth timed out".
+      final r = _makeRepos(
+        sendOperationTimeout: const Duration(milliseconds: 50),
+        connectOperationTimeout: const Duration(seconds: 5),
+        smtpConnect: (Account _, String __, String ___) async {
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+          throw const SocketException(
+            'Could not connect to smtp.example.com:465: no answer within 20s',
+          );
+        },
+        imapConnect: (Account _, String __, String ___) async =>
+            _AppendCapturingImapClient(),
+      );
+      await r.accounts.addAccount(_account, 'pw');
+
+      await expectLater(
+        r.emails.sendEmail('acc-1', draft),
+        throwsA(isA<SocketException>()),
+      );
+    });
+
+    test('the connect budget is three 20s attempts plus the delays', () {
+      expect(connectRetryBudget, const Duration(seconds: 62));
     });
 
     test(
