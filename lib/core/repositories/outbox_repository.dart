@@ -19,7 +19,14 @@ abstract class OutboxRepository {
   /// exception is recorded with exponential backoff for the next attempt.
   /// Only rows whose next attempt time is null or has passed are sent; once
   /// one of them was sent, rows still in backoff follow, oldest first, until
-  /// one fails again. Returns the number of rows successfully sent.
+  /// one fails again. A row that fails because the mail server could not be
+  /// reached at all (`ServerUnreachableException`) ends the flush: the rows
+  /// behind it stay queued untouched, since each would wait out the same
+  /// connect retries. Returns the number of rows successfully sent.
+  ///
+  /// [firstRowId], when that row is due, is tried before the others: a
+  /// user's "send now" for it must not end at an older row that found the
+  /// server unreachable, without its own attempt or reason.
   ///
   /// When [observer] is supplied it is notified of each outcome so callers
   /// (e.g. the [EmailRepository] flush wrapper) can mirror the events into the
@@ -36,6 +43,7 @@ abstract class OutboxRepository {
     DateTime? now,
     OutboxFlushObserver? observer,
     bool skipIfBusy = false,
+    int? firstRowId,
   });
 
   /// Emits the current list of queued messages for [accountId], live.

@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:sharedinbox/core/models/email.dart';
 import 'package:sharedinbox/core/models/outbox_message.dart';
+import 'package:sharedinbox/core/net/server_unreachable_exception.dart';
 import 'package:sharedinbox/core/repositories/outbox_repository.dart';
 import 'package:sharedinbox/data/db/database.dart';
 import 'package:sharedinbox/data/repositories/outbox_repository_impl.dart';
@@ -404,6 +405,96 @@ void main() {
         final left = await repo.observeOutbox(_accountId).first;
         expect(left.map((m) => m.subject), ['Stuck', 'Old']);
       });
+    });
+
+    test('an unreachable server stops the flush after one attempt', () async {
+      final db = openTestDatabase();
+      await _seedAccount(db);
+      final repo = OutboxRepositoryImpl(db);
+      for (final subject in ['A', 'B', 'C']) {
+        await repo.enqueue(_accountId, _makeDraft(subject: subject));
+      }
+      final tried = <String>[];
+      final sent = await repo.flush(_accountId, (job) async {
+        tried.add(job.draft.subject);
+        throw const ServerUnreachableException(
+          'Could not connect to smtp.example.com:465: no answer within 20s',
+        );
+      });
+      expect(sent, 0);
+      // Each further row would wait out the same connect retries.
+      expect(tried, ['A']);
+      final left = await repo.observeOutbox(_accountId).first;
+      expect(
+        {for (final m in left) m.subject: m.attempts},
+        {'A': 1, 'B': 0, 'C': 0},
+      );
+    });
+
+    test(
+        'a row sent before the server became unreachable counts; the rest '
+        'stay untouched', () async {
+      final db = openTestDatabase();
+      await _seedAccount(db);
+      final repo = OutboxRepositoryImpl(db);
+      for (final subject in ['A', 'B', 'C']) {
+        await repo.enqueue(_accountId, _makeDraft(subject: subject));
+      }
+      var transient = 0;
+      final sent = await repo.flush(
+        _accountId,
+        (job) async {
+          if (job.draft.subject == 'B') {
+            throw const ServerUnreachableException('Could not connect');
+          }
+        },
+        observer: OutboxFlushObserver(
+          onTransient: (_, __, ___, ____) => transient++,
+        ),
+      );
+      expect(sent, 1);
+      expect(transient, 1);
+      final c = (await repo.observeOutbox(_accountId).first)
+          .singleWhere((m) => m.subject == 'C');
+      expect(c.attempts, 0);
+      expect(c.lastError, isNull);
+    });
+
+    test('firstRowId is tried before older rows', () async {
+      final db = openTestDatabase();
+      await _seedAccount(db);
+      final repo = OutboxRepositoryImpl(db);
+      await repo.enqueue(_accountId, _makeDraft(subject: 'Old'));
+      final target =
+          await repo.enqueue(_accountId, _makeDraft(subject: 'Target'));
+      final tried = <String>[];
+      await repo.flush(
+        _accountId,
+        (job) async {
+          tried.add(job.draft.subject);
+          throw const ServerUnreachableException('Could not connect');
+        },
+        firstRowId: target,
+      );
+      // The user's "send now" gets its own attempt and its own reason.
+      expect(tried, ['Target']);
+    });
+
+    test('any other failure still tries the next row', () async {
+      final db = openTestDatabase();
+      await _seedAccount(db);
+      final repo = OutboxRepositoryImpl(db);
+      for (final subject in ['A', 'B']) {
+        await repo.enqueue(_accountId, _makeDraft(subject: subject));
+      }
+      final tried = <String>[];
+      await repo.flush(_accountId, (job) async {
+        tried.add(job.draft.subject);
+        if (job.draft.subject == 'A') {
+          throw const SocketException('Connection reset by peer');
+        }
+      });
+      expect(tried, ['A', 'B']);
     });
 
     test('flush picks up rows whose backoff has elapsed', () async {

@@ -444,6 +444,7 @@ class FakeOutboxRepository implements OutboxRepository {
     DateTime? now,
     OutboxFlushObserver? observer,
     bool skipIfBusy = false,
+    int? firstRowId,
   }) async =>
       0;
 
