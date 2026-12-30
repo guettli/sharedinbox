@@ -153,6 +153,9 @@ class _EditAccountScreenState extends ConsumerState<EditAccountScreen>
           _jmapUrlCtrl.text.trim().isEmpty ? null : _jmapUrlCtrl.text.trim(),
       verbose: _verbose,
       signature: _signatureCtrl.text,
+      // Not on this form (Settings → Notifications sets it), so it was left
+      // out and every save turned the account's notifications off (#1440).
+      notificationsEnabled: account.notificationsEnabled,
     );
   }
 

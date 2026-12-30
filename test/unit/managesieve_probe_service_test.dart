@@ -15,6 +15,13 @@ const _imapAccount = Account(
 class _RecordingRepo implements AccountRepository {
   final updates = <Account>[];
 
+  /// What [getAccount] returns: the account as stored right now.
+  Account? current = _imapAccount;
+
+  @override
+  Future<Account?> getAccount(String id) async =>
+      current?.id == id ? current : null;
+
   @override
   Future<void> updateAccount(Account account, {String? password}) async {
     updates.add(account);
@@ -50,6 +57,48 @@ void main() {
       await _service(repo, result: true).probe(_imapAccount);
       expect(repo.updates, hasLength(1));
       expect(repo.updates.first.manageSieveAvailable, true);
+    });
+
+    // #1440: the probe rebuilt the account field by field and wrote the
+    // signature as '' and notifications as off.
+    test('keeps every other field of the stored account', () async {
+      final repo = _RecordingRepo()
+        ..current = _imapAccount.copyWith(
+          signature: '-- \nAlice',
+          notificationsEnabled: true,
+          verbose: true,
+          displayName: 'Alice (edited during the probe)',
+        );
+      await _service(repo, result: true).probe(_imapAccount);
+      expect(repo.updates, hasLength(1));
+      final written = repo.updates.single;
+      expect(written.manageSieveAvailable, true);
+      expect(written.signature, '-- \nAlice');
+      expect(written.notificationsEnabled, true);
+      expect(written.verbose, true);
+      expect(written.displayName, 'Alice (edited during the probe)');
+    });
+
+    test('writes nothing for an account removed during the probe', () async {
+      final repo = _RecordingRepo()..current = null;
+      await _service(repo, result: true).probe(_imapAccount);
+      expect(repo.updates, isEmpty);
+    });
+
+    test('writes nothing when the Sieve server changed during the probe',
+        () async {
+      final repo = _RecordingRepo()
+        ..current = _imapAccount.copyWith(manageSievePort: 2000);
+      await _service(repo, result: true).probe(_imapAccount);
+      expect(repo.updates, isEmpty);
+    });
+
+    test('writes nothing when another probe already stored the result',
+        () async {
+      final repo = _RecordingRepo()
+        ..current = _imapAccount.copyWith(manageSieveAvailable: true);
+      await _service(repo, result: true).probe(_imapAccount);
+      expect(repo.updates, isEmpty);
     });
 
     test('skips DB write when result matches stored value', () async {

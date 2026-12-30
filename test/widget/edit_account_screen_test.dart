@@ -249,6 +249,27 @@ void main() {
       expect(repo.accounts.single.imapSsl, isFalse);
     });
 
+    // #1440: the form rebuilt the account field by field and left out
+    // notificationsEnabled, so every save turned notifications off.
+    testWidgets('saving without changes keeps every field', (tester) async {
+      final original = _kLocalhostAccount.copyWith(
+        notificationsEnabled: true,
+        verbose: true,
+        manageSieveAvailable: true,
+      );
+      final repo = FakeAccountRepository([original]);
+      await _pumpEditAccount(
+        tester,
+        account: original,
+        accountRepository: repo,
+      );
+
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+
+      expect(repo.accounts.single.toJson(), original.toJson());
+    });
+
     testWidgets(
       'turning the IMAP SSL switch off survives the username-filling save',
       (tester) async {
