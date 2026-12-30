@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'package:sharedinbox/core/models/draft.dart';
 import 'package:sharedinbox/core/models/email.dart' as model;
 import 'package:sharedinbox/core/models/outbox_message.dart';
+import 'package:sharedinbox/core/net/server_unreachable_exception.dart';
 import 'package:sharedinbox/core/repositories/outbox_repository.dart';
 import 'package:sharedinbox/core/utils/attachment_files.dart';
 import 'package:sharedinbox/core/utils/mail_header_encode.dart';
@@ -147,10 +148,16 @@ class OutboxRepositoryImpl implements OutboxRepository {
     DateTime? now,
     OutboxFlushObserver? observer,
     bool skipIfBusy = false,
+    int? firstRowId,
   }) {
     if (skipIfBusy && (_busy[accountId] ?? 0) > 0) {
-      _followUp[accountId] =
-          () => flush(accountId, sender, now: now, observer: observer);
+      _followUp[accountId] = () => flush(
+            accountId,
+            sender,
+            now: now,
+            observer: observer,
+            firstRowId: firstRowId,
+          );
       return Future.value(0);
     }
     _busy[accountId] = (_busy[accountId] ?? 0) + 1;
@@ -161,7 +168,13 @@ class OutboxRepositoryImpl implements OutboxRepository {
     // flush for the same account before selecting eligible rows.
     final previous = _flushChain[accountId] ?? Future<void>.value();
     final result = previous.then(
-      (_) => _flushLocked(accountId, sender, now: now, observer: observer),
+      (_) => _flushLocked(
+        accountId,
+        sender,
+        now: now,
+        observer: observer,
+        firstRowId: firstRowId,
+      ),
     );
     // The stored chain link must never reject, or a single failed flush would
     // wedge every later flush for the account; swallow errors on it (the real
@@ -190,6 +203,7 @@ class OutboxRepositoryImpl implements OutboxRepository {
     Future<void> Function(OutboxJob job) sender, {
     DateTime? now,
     OutboxFlushObserver? observer,
+    int? firstRowId,
   }) async {
     final at = now ?? _clock();
     final rows = await (_db.select(_db.outbox)
@@ -209,15 +223,17 @@ class OutboxRepositoryImpl implements OutboxRepository {
         r.nextAttemptAt == null || !r.nextAttemptAt!.isAfter(at);
     final dueRows = rows.where(due).toList();
     if (dueRows.isEmpty) return 0;
+    final first = dueRows.indexWhere((r) => r.id == firstRowId);
+    if (first > 0) dueRows.insert(0, dueRows.removeAt(first));
 
     // The backoff counts from when the attempt failed, not from when the
     // flush started: a send that hung until its 50 s timeout was otherwise
     // rescheduled 30 s after the start, i.e. 20 s in the past (#1331). A
     // caller that pins [now] keeps one fixed clock for the whole flush.
     final failedAt = now == null ? _clock : () => at;
-    Future<bool> send(OutboxRow selected) async {
+    Future<_SendOutcome> send(OutboxRow selected) async {
       // Taken for edit right now: skip it, it is about to leave the outbox.
-      if (!_claimed.add(selected.id)) return false;
+      if (!_claimed.add(selected.id)) return _SendOutcome.skipped;
       try {
         return await _sendRow(selected.id, sender, failedAt, observer);
       } finally {
@@ -227,19 +243,25 @@ class OutboxRepositoryImpl implements OutboxRepository {
 
     var sent = 0;
     for (final row in dueRows) {
-      if (await send(row)) sent++;
+      final outcome = await send(row);
+      if (outcome == _SendOutcome.sent) sent++;
+      // The server could not be reached at all: every further row would
+      // wait out the same connect retries (about a minute each on a dead
+      // path) before the sync cycle that runs this flush gets to its
+      // folders. The rest stay queued, untouched, for the next flush.
+      if (outcome == _SendOutcome.unreachable) return sent;
     }
     if (sent == 0) return 0;
     for (final row in rows.where((r) => !due(r))) {
-      if (!await send(row)) break;
+      if (await send(row) != _SendOutcome.sent) break;
       sent++;
     }
     return sent;
   }
 
-  /// Sends the outbox row [id] if it is still queued; true when it was sent.
-  /// The caller holds the claim on [id].
-  Future<bool> _sendRow(
+  /// Sends the outbox row [id] if it is still queued. The caller holds the
+  /// claim on [id].
+  Future<_SendOutcome> _sendRow(
     int id,
     Future<void> Function(OutboxJob job) sender,
     DateTime Function() failedAt,
@@ -250,7 +272,7 @@ class OutboxRepositoryImpl implements OutboxRepository {
     // go out anyway.
     final row = await (_db.select(_db.outbox)..where((t) => t.id.equals(id)))
         .getSingleOrNull();
-    if (row == null || row.status != 'pending') return false;
+    if (row == null || row.status != 'pending') return _SendOutcome.skipped;
     final job = _jobFromRow(row);
     _safeNotify(() => observer?.onAttempt?.call(job));
     try {
@@ -258,7 +280,7 @@ class OutboxRepositoryImpl implements OutboxRepository {
       await (_db.delete(_db.outbox)..where((t) => t.id.equals(row.id))).go();
       await _deleteFilesOf(row);
       _safeNotify(() => observer?.onOk?.call(job));
-      return true;
+      return _SendOutcome.sent;
     } on PermanentSendException catch (e) {
       await (_db.update(_db.outbox)..where((t) => t.id.equals(row.id))).write(
         OutboxCompanion(
@@ -283,8 +305,9 @@ class OutboxRepositoryImpl implements OutboxRepository {
       _safeNotify(
         () => observer?.onTransient?.call(job, e, stack, nextAttemptAt),
       );
+      if (e is ServerUnreachableException) return _SendOutcome.unreachable;
     }
-    return false;
+    return _SendOutcome.failed;
   }
 
   @override
@@ -464,3 +487,17 @@ final _queueOrder = <OrderClauseGenerator<$OutboxTable>>[
   (t) => OrderingTerm.asc(t.createdAt),
   (t) => OrderingTerm.asc(t.id),
 ];
+
+/// What one attempt at a queued row came to.
+enum _SendOutcome {
+  sent,
+
+  /// Not attempted: taken for edit, discarded or no longer pending.
+  skipped,
+
+  failed,
+
+  /// Failed because the mail server could not be reached at all
+  /// ([ServerUnreachableException]).
+  unreachable,
+}

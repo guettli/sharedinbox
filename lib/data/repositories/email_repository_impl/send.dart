@@ -58,6 +58,7 @@ extension _Send on EmailRepositoryImpl {
     OutboxFlushObserver? extraObserver,
     Map<int, String>? warnings,
     bool skipIfBusy = false,
+    int? firstRowId,
   }) async {
     final account = (await _accounts.getAccount(accountId))!;
     // Per-row timing breakdowns, keyed by outbox row id, so the log observer
@@ -135,6 +136,7 @@ extension _Send on EmailRepositoryImpl {
         _outboxLogObserver(accountId, timings),
       ),
       skipIfBusy: skipIfBusy,
+      firstRowId: firstRowId,
     );
   }
 
@@ -178,6 +180,7 @@ extension _Send on EmailRepositoryImpl {
       password,
       extraObserver: observer,
       warnings: warnings,
+      firstRowId: outboxRowId,
     );
     if (captured != null) return captured!;
     if (outboxRowId == null) {
