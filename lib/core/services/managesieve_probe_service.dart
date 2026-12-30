@@ -50,37 +50,32 @@ class ManageSieveProbeService {
 
   Future<void> probe(Account account) async {
     if (account.type != AccountType.imap) return;
-    final host = account.manageSieveHost.trim().isNotEmpty
-        ? account.manageSieveHost.trim()
-        : account.imapHost;
+    final target = _sieveTarget(account);
+    final (host, port, useTls) = target;
     if (host.isEmpty) return;
-    final available = await _probeFn(
-      host: host,
-      port: account.manageSievePort,
-      useTls: account.manageSieveSsl,
-    );
+    final available = await _probeFn(host: host, port: port, useTls: useTls);
     if (account.manageSieveAvailable == available) return;
-    final updated = _withAvailability(account, available);
-    await _accounts.updateAccount(updated);
+    // Write onto the account as it is now, not onto [account]: the probe
+    // took a while, and a field-by-field copy of the snapshot dropped
+    // `signature` and `notificationsEnabled` (#1440) and would undo any edit
+    // saved meanwhile.
+    final current = await _accounts.getAccount(account.id);
+    if (current == null) return;
+    // The result belongs to the server probed; if the Sieve settings changed
+    // meanwhile, the probe that change started writes its own.
+    if (_sieveTarget(current) != target) return;
+    if (current.manageSieveAvailable == available) return;
+    await _accounts.updateAccount(
+      current.copyWith(manageSieveAvailable: available),
+    );
   }
 
-  Account _withAvailability(Account a, bool available) => Account(
-        id: a.id,
-        displayName: a.displayName,
-        email: a.email,
-        username: a.username,
-        type: a.type,
-        imapHost: a.imapHost,
-        imapPort: a.imapPort,
-        imapSsl: a.imapSsl,
-        smtpHost: a.smtpHost,
-        smtpPort: a.smtpPort,
-        smtpSsl: a.smtpSsl,
-        manageSieveHost: a.manageSieveHost,
-        manageSievePort: a.manageSievePort,
-        manageSieveSsl: a.manageSieveSsl,
-        manageSieveAvailable: available,
-        jmapUrl: a.jmapUrl,
-        verbose: a.verbose,
+  /// The server [probe] talks to for [a]: host, port, TLS.
+  static (String, int, bool) _sieveTarget(Account a) => (
+        a.manageSieveHost.trim().isNotEmpty
+            ? a.manageSieveHost.trim()
+            : a.imapHost,
+        a.manageSievePort,
+        a.manageSieveSsl,
       );
 }

@@ -142,6 +142,11 @@ class _AccountReceiveScreenState extends ConsumerState<AccountReceiveScreen> {
           manageSievePort: account.manageSievePort,
           manageSieveSsl: account.manageSieveSsl,
           jmapUrl: account.jmapUrl,
+          signature: account.signature,
+          // Deliberately not carried over: notifications start off (turning
+          // them on first records the baseline, so old mail does not
+          // notify), verbose logging is a per-device debugging switch, and
+          // the Sieve probe result is re-learned on this device.
         );
         await repo.addAccount(newAccount, ap.password);
       }
