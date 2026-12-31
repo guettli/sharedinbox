@@ -261,6 +261,8 @@ jobs:
       # It does NOT gate on a harness that could not run: task gui-test-release
       # maps exit 75 (setup failed) and 124 (engine timeout) to a ::warning::
       # and success, so only a real assertion failure withdraws a release.
+      # Exception: on a re-run (which may have republished a release an
+      # earlier run retracted) 75 and 124 fail too.
       - name: Drive the release GUI
         timeout-minutes: 12
         env:

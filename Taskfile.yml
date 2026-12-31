@@ -239,7 +239,7 @@ tasks:
         TARGET=$(git rev-parse HEAD)
         BUILD_NUMBER=$(git log -1 --format=%ct HEAD)
         echo "Releasing v$VERSION from $HASH"
-        scripts/dagger_with_retry.sh timeout --kill-after=10 1800 dagger call --progress=plain -q -m ci --source=. release-linux --github-token env://GITHUB_TOKEN --version "$VERSION" --commit-hash "$HASH" --target-commit "$TARGET" --build-number "$BUILD_NUMBER" --keep-releases "${KEEP_RELEASES:-20}" --keep-days "${KEEP_DAYS:-30}" --repository "${GITHUB_REPOSITORY:-guettli/sharedinbox}" --cache-buster "$(date -u +%s)"
+        scripts/dagger_with_retry.sh timeout --kill-after=10 1800 dagger call --progress=plain -q -m ci --source=. release-linux --github-token env://GITHUB_TOKEN --version "$VERSION" --commit-hash "$HASH" --target-commit "$TARGET" --build-number "$BUILD_NUMBER" --keep-releases "${KEEP_RELEASES:-20}" --keep-days "${KEEP_DAYS:-30}" --repository "${GITHUB_REPOSITORY:-guettli/sharedinbox}" --cache-buster "$(date -u +%s)" --run-attempt "${GITHUB_RUN_ATTEMPT:-1}"
 
   retract-linux-release:
     desc: Convert the release for this commit back to a draft, hiding it from mise (used when verification fails)
@@ -277,6 +277,13 @@ tasks:
         timeout --kill-after=10 600 dagger call --progress=plain -m ci --source=. gui-test-release --version "$VERSION" --repository "${GITHUB_REPOSITORY:-guettli/sharedinbox}" --cache-buster "$(date -u +%s)" $TOKEN_ARG
         rc=$?
         set -e
+        # A re-run (attempt > 1) may have republished a release that an
+        # earlier run retracted; leaving it public on an inconclusive result
+        # would undo that verdict, so on a re-run 75 and 124 fail (and retract).
+        if [ "${GITHUB_RUN_ATTEMPT:-1}" -gt 1 ] && { [ "$rc" = 75 ] || [ "$rc" = 124 ]; }; then
+          echo "::error title=Release GUI harness inconclusive on a re-run::Exit $rc. On a re-run the release may have been retracted before, so it is withdrawn again rather than left unverified."
+          exit "$rc"
+        fi
         case "$rc" in
           0) ;;
           75) echo "::warning title=Release GUI harness could not run::Setup failed before any assertion (exit 75). Not treated as a release defect; the release stands unverified." ;;
