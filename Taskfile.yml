@@ -800,6 +800,7 @@ tasks:
       - scripts/check_email_ids.sh
       - scripts/check_email_writes.sh
       - bash scripts/test_check_email_writes.sh
+      - bash scripts/test_run_firebase_test.sh
 
   check-hygiene:
     desc: Verify that no forbidden files (like home dir config) are tracked
