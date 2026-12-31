@@ -323,7 +323,10 @@ its folder notices that another client moved the mail. Sent to the UID the mail 
   carry-over never re-targets it. Sent to a UID that is gone (checked with a `UID
   FETCH` first), it settles as done without a command, with App Log warn
   `pending_change.delete_moot`: a mail another client restored from Trash stays where
-  it is. Retry never points a delete at another row. Once acked (sent, or moot), a   delete is not re-pointed either when a later move of its row (one merged from a   duplicate copy, say) relocates the mail: named at the new UID, it would make the   new-mail fetch skip the mail there and clean up the row with it (#1402).
+  it is. Retry never points a delete at another row. Once acked (sent, or moot), a
+  delete is not re-pointed either when a later move of its row (one merged from a
+  duplicate copy, say) relocates the mail: named at the new UID, it would make the
+  new-mail fetch skip the mail there and clean up the row with it (#1402).
   Known gap: a mail another client moves away between the delete's `UID STORE
   +\Deleted` and its `EXPUNGE` takes the `\Deleted` along (a `MOVE` keeps the
   flags). The delete settles as done, and the mail shows up where it went as

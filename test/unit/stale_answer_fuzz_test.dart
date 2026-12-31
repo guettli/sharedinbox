@@ -76,6 +76,7 @@ void main() {
 
   _fixedRaces();
   _knownBugs();
+  _mergedCopies();
 }
 
 /// Races the fuzz found that the app handles; one deterministic case each,
@@ -635,95 +636,6 @@ void _knownBugs() {
     );
 
     test(
-      'a move that fails after a merged copy moved the mail on does not '
-      'drop the row (seed 71542)',
-      () async {
-        server.deliver('INBOX', 'a@test');
-        await open();
-        final a = await row('a@test');
-        // Another client files it; the user files it too, and then sees
-        // the copy sync stored in Archive and deletes that one (to Trash).
-        server.moveElsewhere('a@test', 'Archive');
-        await emails.moveEmail(a.id, 'Archive');
-        await emails.syncEmails(_account.id, 'Archive');
-        final copy =
-            (await _rowsOf(db, 'a@test')).singleWhere((r) => r.id != a.id);
-        expect(await emails.deleteEmail(copy.id), 'Trash');
-        // Then moves the first row back to the Inbox.
-        await emails.moveEmail(a.id, 'INBOX');
-
-        // The first move finds the mail in Archive and merges the copy (and
-        // its move to Trash) into the row; that move takes the mail to
-        // Trash, so the move back finds it in neither Archive nor INBOX.
-        // While the move back is sent, a sync of Trash finds the mail there
-        // under the row: its checkpoint now covers the mail's UID.
-        var archiveMoves = 0;
-        server.beforeAnswer = (command) async {
-          if (command == 'MOVE (Archive)' && ++archiveMoves == 2) {
-            await emails.syncEmails(_account.id, 'Trash');
-          }
-        };
-        await _syncCycle(emails);
-        await _syncCycle(emails);
-
-        expect(server.find('a@test')?.folder.path, 'Trash');
-        final rows = await _rowsOf(db, 'a@test');
-        expect(
-          [for (final r in rows) '${r.mailboxPath}/${r.srvUid}'],
-          ['Trash/${server.find('a@test')!.message.uid}'],
-          reason: 'the mail is in Trash: its row must stay',
-        );
-      },
-    );
-
-    test(
-      'a moot delete for good merged from a copy does not follow the mail '
-      'to where a later move puts it (seed 72844)',
-      () async {
-        server = StatefulFakeImapServer(
-          uidValidityByFolder: {'INBOX': 11, 'Archive': 22, 'Trash': 33},
-          uidPlus: false,
-        )..deliver('INBOX', 'a@test');
-        await open();
-        final a = await row('a@test');
-        // Another client puts it in Trash. The user, not knowing yet, moves
-        // it to Trash and back to the Inbox; then sees the copy sync stored
-        // in Trash and deletes that one for good; then moves the first row
-        // to Trash again and stars it.
-        server.moveElsewhere('a@test', 'Trash');
-        await emails.moveEmail(a.id, 'Trash');
-        await emails.moveEmail(a.id, 'INBOX');
-        await emails.syncEmails(_account.id, 'Trash');
-        final copy =
-            (await _rowsOf(db, 'a@test')).singleWhere((r) => r.id != a.id);
-        expect(await emails.deleteEmail(copy.id), isNull);
-        await emails.moveEmail(a.id, 'Trash');
-        await emails.setFlag(a.id, flagged: true);
-
-        // The first move finds the mail in Trash and merges the copy (and
-        // its delete) into the row. The move back takes the mail to the
-        // Inbox, so the delete finds its UID empty (moot); the last move
-        // puts the mail in Trash under a new UID, which the row, hidden by
-        // the delete, learns only through its queued star.
-        await _syncCycle(emails);
-        await _syncCycle(emails);
-
-        expect(server.hits.where((h) => h.command == 'EXPUNGE'), isEmpty);
-        final found = server.find('a@test');
-        expect(found?.folder.path, 'Trash');
-        final rows = [
-          for (final r in await _rowsOf(db, 'a@test'))
-            if (r.mailboxPath.isNotEmpty) '${r.mailboxPath}/${r.srvUid}',
-        ];
-        expect(
-          rows,
-          ['Trash/${found!.message.uid}'],
-          reason: 'the mail is in Trash: it must have a row there',
-        );
-      },
-    );
-
-    test(
       'a delete for good works on a server without UIDPLUS',
       () async {
         server = StatefulFakeImapServer(
@@ -839,6 +751,167 @@ void _knownBugs() {
         // One sync, well within the 15-minute reconcile interval.
         await emails.syncEmails(_account.id, 'INBOX');
         expect((await row('a@test')).isFlagged, isFalse);
+      },
+    );
+  });
+}
+
+/// Sync stored a second row for a mail another client moved, the user acted
+/// on both, and a move of the first row merged the copy into it, with the
+/// copy's queued changes (#1402, found by the stale-answer fuzz).
+void _mergedCopies() {
+  group('a copy merged into the row with its queued changes', () {
+    late StatefulFakeImapServer server;
+    late AppDatabase db;
+    late EmailRepositoryImpl emails;
+
+    /// Opens the app on [server] (filled by the test) and syncs it once.
+    Future<void> open() async {
+      final app = await _openApp(server);
+      db = app.db;
+      emails = app.emails;
+      addTearDown(db.close);
+      await _syncCycle(emails);
+    }
+
+    Future<Email> row(String messageId) async =>
+        (await _rowsOf(db, messageId)).single;
+
+    setUp(() => server = _newServer());
+
+    test(
+      'a move that fails after a merged copy moved the mail on does not '
+      'drop the row (seed 71542)',
+      () async {
+        server.deliver('INBOX', 'a@test');
+        await open();
+        final a = await row('a@test');
+        // Another client files it; the user files it too, and then sees
+        // the copy sync stored in Archive and deletes that one (to Trash).
+        server.moveElsewhere('a@test', 'Archive');
+        await emails.moveEmail(a.id, 'Archive');
+        await emails.syncEmails(_account.id, 'Archive');
+        final copy =
+            (await _rowsOf(db, 'a@test')).singleWhere((r) => r.id != a.id);
+        expect(await emails.deleteEmail(copy.id), 'Trash');
+        // Then moves the first row back to the Inbox.
+        await emails.moveEmail(a.id, 'INBOX');
+
+        // The first move finds the mail in Archive and merges the copy (and
+        // its move to Trash) into the row; that move takes the mail to
+        // Trash, so the move back finds it in neither Archive nor INBOX.
+        // While the move back is sent, a sync of Trash finds the mail there
+        // under the row: its checkpoint now covers the mail's UID.
+        var archiveMoves = 0;
+        server.beforeAnswer = (command) async {
+          if (command == 'MOVE (Archive)' && ++archiveMoves == 2) {
+            await emails.syncEmails(_account.id, 'Trash');
+          }
+        };
+        await _syncCycle(emails);
+        await _syncCycle(emails);
+
+        expect(server.find('a@test')?.folder.path, 'Trash');
+        final rows = await _rowsOf(db, 'a@test');
+        expect(
+          [for (final r in rows) '${r.mailboxPath}/${r.srvUid}'],
+          ['Trash/${server.find('a@test')!.message.uid}'],
+          reason: 'the mail is in Trash: its row must stay',
+        );
+      },
+    );
+
+    test(
+      'a moot delete for good merged from a copy does not follow the mail '
+      'to where a later move puts it (seed 72844)',
+      () async {
+        server = StatefulFakeImapServer(
+          uidValidityByFolder: {'INBOX': 11, 'Archive': 22, 'Trash': 33},
+          uidPlus: false,
+        )..deliver('INBOX', 'a@test');
+        await open();
+        final a = await row('a@test');
+        // Another client puts it in Trash. The user, not knowing yet, moves
+        // it to Trash and back to the Inbox; then sees the copy sync stored
+        // in Trash and deletes that one for good; then moves the first row
+        // to Trash again and stars it.
+        server.moveElsewhere('a@test', 'Trash');
+        await emails.moveEmail(a.id, 'Trash');
+        await emails.moveEmail(a.id, 'INBOX');
+        await emails.syncEmails(_account.id, 'Trash');
+        final copy =
+            (await _rowsOf(db, 'a@test')).singleWhere((r) => r.id != a.id);
+        expect(await emails.deleteEmail(copy.id), isNull);
+        await emails.moveEmail(a.id, 'Trash');
+        await emails.setFlag(a.id, flagged: true);
+
+        // The first move finds the mail in Trash and merges the copy (and
+        // its delete) into the row. The move back takes the mail to the
+        // Inbox, so the delete finds its UID empty (moot); the last move
+        // puts the mail in Trash under a new UID, which the row, hidden by
+        // the delete, learns only through its queued star.
+        await _syncCycle(emails);
+        await _syncCycle(emails);
+
+        expect(server.hits.where((h) => h.command == 'EXPUNGE'), isEmpty);
+        final found = server.find('a@test');
+        expect(found?.folder.path, 'Trash');
+        final rows = [
+          for (final r in await _rowsOf(db, 'a@test'))
+            if (r.mailboxPath.isNotEmpty) '${r.mailboxPath}/${r.srvUid}',
+        ];
+        expect(
+          rows,
+          ['Trash/${found!.message.uid}'],
+          reason: 'the mail is in Trash: it must have a row there',
+        );
+      },
+    );
+
+    test(
+      'a move that fails while the row records the place an acked move of '
+      'its own took the mail from drops the row',
+      () async {
+        server = StatefulFakeImapServer(
+          uidValidityByFolder: {'INBOX': 11, 'Archive': 22, 'Trash': 33},
+          uidPlus: false,
+        )..deliver('INBOX', 'a@test');
+        await open();
+        final a = await row('a@test');
+        await emails.moveEmail(a.id, 'Archive');
+        await emails.flushPendingChanges(_account.id, 'pw');
+        // As if the move's new UID had not been found (another client moved
+        // the mail on first): the row still records INBOX, its acked move
+        // shows it in Archive.
+        await db.customStatement(
+          "UPDATE emails SET srv_mailbox_path = 'INBOX', srv_uid = 1, "
+          'srv_uid_validity = 11 WHERE id = ?',
+          [a.id],
+        );
+        await emails.moveEmail(a.id, 'Trash');
+        // Another client puts it back in the Inbox, under a new UID.
+        server.moveElsewhere('a@test', 'INBOX');
+
+        await emails.flushPendingChanges(_account.id, 'pw');
+
+        final failed = await (db.select(db.pendingChanges)
+              ..where((t) => t.state.equals('failed')))
+            .get();
+        expect(
+          failed.map((c) => c.changeType),
+          ['move'],
+          reason: 'race not exercised: the move to Trash did not fail',
+        );
+        final left = await _rowsOf(db, 'a@test');
+        expect(
+          [
+            for (final r in left)
+              if (!r.srvGone) r.id,
+          ],
+          isEmpty,
+          reason: 'INBOX/1 no longer holds the mail: the row must not stay '
+              'there',
+        );
       },
     );
   });

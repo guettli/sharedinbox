@@ -1020,26 +1020,46 @@ extension _FlushImap on EmailRepositoryImpl {
     _ImapMessageGoneException e,
   ) async {
     // One transaction: a phantom row must not outlive a crash here.
-    final (:dependents, :dropped) = await _db.transaction(() async {
+    final (:dependents, :dropped, :keptAt) = await _db.transaction(() async {
       final dependents =
           await _markChangeFailedInTransaction(row, e, revert: false);
       // A lost claim's outcome is not ours to act on.
-      if (dependents == null) return (dependents: null, dropped: null);
-      final dropped = e.inNeitherMailbox ? await _dropGoneRow(row) : null;
-      return (dependents: dependents, dropped: dropped);
+      if (dependents == null) {
+        return (dependents: null, dropped: null, keptAt: null);
+      }
+      if (!e.inNeitherMailbox) {
+        return (dependents: dependents, dropped: null, keptAt: null);
+      }
+      // The row records the mail in a third folder: kept there
+      // ([_ChangeFailures._keptAtRecordedFolder]).
+      final email = await (_db.select(_db.emails)
+            ..where((t) => t.id.equals(row.resourceId)))
+          .getSingleOrNull();
+      final keptAt =
+          email == null ? null : await _keptAtRecordedFolder(row, email);
+      final dropped = await _dropGoneRow(row);
+      return (dependents: dependents, dropped: dropped, keptAt: keptAt);
     });
     if (dependents == null) return (applied: 0, connectionLost: null);
     log('IMAP change ${row.id} failed: $e');
     unawaited(
       _appLogger?.warn(
         'pending_change.message_gone',
-        'Could not apply ${_describeChange(row)} — the message is no '
-            'longer on the server (deleted or moved by another client); '
-            'kept on the Pending Changes screen',
+        keptAt != null
+            ? 'Could not apply ${_describeChange(row)} — the message is in '
+                'neither its source nor its destination folder; this device '
+                'keeps it where it last saw it, in $keptAt. Kept on the '
+                'Pending Changes screen'
+            : 'Could not apply ${_describeChange(row)} — the message is no '
+                'longer on the server (deleted or moved by another client); '
+                'kept on the Pending Changes screen',
         accountId: account.id,
         // A log row must not reference the email row just dropped.
         emailId: dropped != null ? null : row.resourceId,
-        data: {'changeType': row.changeType},
+        data: {
+          'changeType': row.changeType,
+          if (keptAt != null) 'keptAt': keptAt,
+        },
         error: e,
       ),
     );
