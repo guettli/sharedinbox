@@ -81,7 +81,12 @@ extension _RowIdentity on EmailRepositoryImpl {
       // this one, which carries the user's changes and local state. Not with
       // [mergeDuplicate] false: the UID was found by Message-ID while a copy
       // with that Message-ID is still in the source, so it may be another
-      // copy (cross-posted mail).
+      // copy (cross-posted mail). Not a copy the user deleted for good
+      // either: its queued delete would become this row's and hide it, and
+      // this row's later moves would take the mail away from the UID the
+      // delete names, so the delete settles as moot while the mail stays on
+      // the server without a row (seed 72844). That copy keeps its delete,
+      // which acts on the mail where the user saw it.
       final existing = await _rowAtImapLocation(
         row.accountId,
         newMailboxPath,
@@ -90,6 +95,7 @@ extension _RowIdentity on EmailRepositoryImpl {
         exceptId: id,
       );
       if (existing != null &&
+          !existing.localHidden &&
           mergeDuplicate &&
           existing.messageId != null &&
           existing.messageId == row.messageId) {

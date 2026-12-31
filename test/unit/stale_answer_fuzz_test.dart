@@ -516,6 +516,16 @@ void _knownBugs() {
       },
     );
 
+    // A copy the user deleted for good was merged into the row whose move
+    // landed on it: the delete became that row's, hid it, followed its later
+    // moves and settled as moot, so the mail stayed on the server without a
+    // row.
+    test(
+      'seed 72844: a copy deleted for good is not merged into the row whose '
+      'move lands on it',
+      () => _FuzzRun(72844, 25).run(),
+    );
+
     test(
       'a delete for good works on a server without UIDPLUS',
       () async {
