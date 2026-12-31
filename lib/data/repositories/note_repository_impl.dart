@@ -903,12 +903,21 @@ class NoteRepositoryImpl implements NoteRepository {
     EmailNoteRow row,
     List<int> uids,
   ) async {
-    if (!isGmailImap(client)) return deleteAndExpungeUids(client, uids);
+    if (!isGmailImap(client)) {
+      return deleteAndExpungeUids(
+        client,
+        uids,
+        appLogger: _appLogger,
+        accountId: row.accountId,
+      );
+    }
     final trashed = await moveToTrashAndExpunge(
       client,
       uids,
       sourcePath: _notesFolder,
       header: (_headerNoteId, row.id),
+      appLogger: _appLogger,
+      accountId: row.accountId,
     );
     if (trashed) return;
     unawaited(
@@ -920,7 +929,12 @@ class NoteRepositoryImpl implements NoteRepository {
         data: {'noteId': row.id},
       ),
     );
-    await deleteAndExpungeUids(client, uids);
+    await deleteAndExpungeUids(
+      client,
+      uids,
+      appLogger: _appLogger,
+      accountId: row.accountId,
+    );
   }
 
   Future<void> _uploadNoteImap(imap.ImapClient client, EmailNoteRow row) async {

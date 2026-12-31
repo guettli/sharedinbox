@@ -1370,7 +1370,12 @@ extension _FlushImap on EmailRepositoryImpl {
         // A refused EXPUNGE must not leave the mail flagged `\Deleted`:
         // any client's next EXPUNGE would remove it.
         undo.add(() => client.uidMarkUndeleted(seq));
-        await deleteAndExpungeUids(client, [uid]);
+        await deleteAndExpungeUids(
+          client,
+          [uid],
+          appLogger: _appLogger,
+          accountId: row.accountId,
+        );
       case 'snooze':
         final until = payload['until'] as String;
         // ISO8601 with colons is fine for IMAP atoms, but we use a cleaner

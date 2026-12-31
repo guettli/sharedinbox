@@ -654,6 +654,8 @@ class MailObjectStoreImap extends MailObjectStoreBase {
         uids,
         sourcePath: path,
         messageIds: messageIds,
+        appLogger: appLogger,
+        accountId: accountId,
       );
       if (!done) {
         unawaited(
@@ -668,7 +670,12 @@ class MailObjectStoreImap extends MailObjectStoreBase {
         return;
       }
     } else {
-      await deleteAndExpungeUids(client, uids);
+      await deleteAndExpungeUids(
+        client,
+        uids,
+        appLogger: appLogger,
+        accountId: accountId,
+      );
     }
     await (db.delete(db.mailObjectUids)
           ..where(

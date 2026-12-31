@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:enough_mail/enough_mail.dart' as imap;
+import 'package:sharedinbox/core/services/app_logger.dart';
 import 'package:sharedinbox/data/imap/imap_errors.dart';
 import 'package:sharedinbox/data/imap/mailbox_path_codec.dart';
 import 'package:sharedinbox/data/imap/message_id_search.dart';
@@ -12,12 +15,16 @@ import 'package:sharedinbox/data/imap/message_id_search.dart';
 /// `EXPUNGE` and get it back afterwards. A message another client flags
 /// between our `SEARCH` and `EXPUNGE` would still go; the window is one
 /// round trip. If the connection drops between un-flagging and re-flagging,
-/// the others stay un-flagged: they come back as normal mail, which loses
-/// nothing but is not repaired later.
+/// or the server refuses the re-flagging (App Log warn
+/// `imap.expunge_restore_refused` to [appLogger], for [accountId]), the
+/// others stay without `\Deleted`: they come back as normal mail, which
+/// loses nothing but is not repaired later.
 Future<void> deleteAndExpungeUids(
   imap.ImapClient client,
-  List<int> uids,
-) async {
+  List<int> uids, {
+  AppLogger? appLogger,
+  String? accountId,
+}) async {
   final seq = imap.MessageSequence.fromIds(uids, isUid: true);
   await client.uidMarkDeleted(seq);
   if (client.serverInfo.supportsUidPlus) {
@@ -39,23 +46,39 @@ Future<void> deleteAndExpungeUids(
     await client.expunge();
   } catch (e) {
     // On a dead connection the restore would only wait for its timeout.
-    if (!isImapConnectionLost(e)) await _restoreDeleted(client, othersSeq);
+    if (!isImapConnectionLost(e)) {
+      await _restoreDeleted(client, othersSeq, others, appLogger, accountId);
+    }
     rethrow;
   }
-  await _restoreDeleted(client, othersSeq);
+  await _restoreDeleted(client, othersSeq, others, appLogger, accountId);
 }
 
-/// Gives [seq] its `\Deleted` flag back. Best effort: our messages are
-/// already expunged (or the `EXPUNGE` failed with an error worth keeping),
-/// so only a lost connection is reported.
+/// Gives [seq] (the UIDs [uids]) its `\Deleted` flag back. Best effort:
+/// our messages are already expunged (or the `EXPUNGE` failed with an error
+/// worth keeping), so only a lost connection is thrown; a refusal is logged.
 Future<void> _restoreDeleted(
   imap.ImapClient client,
   imap.MessageSequence seq,
+  List<int> uids,
+  AppLogger? appLogger,
+  String? accountId,
 ) async {
   try {
     await client.uidMarkDeleted(seq);
   } catch (e) {
     if (isImapConnectionLost(e)) rethrow;
+    unawaited(
+      appLogger?.warn(
+        'imap.expunge_restore_refused',
+        'The server refused to mark ${uids.length} mail(s) \\Deleted again '
+            'after an EXPUNGE without UIDPLUS: another client had marked '
+            'them \\Deleted, and they now stay as normal mail',
+        accountId: accountId,
+        data: {'uids': uids},
+        error: e,
+      ),
+    );
   }
 }
 
@@ -81,6 +104,8 @@ Future<bool> moveToTrashAndExpunge(
   required String sourcePath,
   Iterable<String> messageIds = const [],
   (String, String)? header,
+  AppLogger? appLogger,
+  String? accountId,
 }) async {
   final trash = (await client.listMailboxes(recursive: true))
       .where((m) => m.isTrash)
@@ -115,7 +140,14 @@ Future<bool> moveToTrashAndExpunge(
         copies.addAll(found.matchingSequence?.toList() ?? const <int>[]);
       }
     }
-    if (copies.isNotEmpty) await deleteAndExpungeUids(client, copies.toList());
+    if (copies.isNotEmpty) {
+      await deleteAndExpungeUids(
+        client,
+        copies.toList(),
+        appLogger: appLogger,
+        accountId: accountId,
+      );
+    }
   } finally {
     await client.selectMailboxByPath(sourcePath);
   }
