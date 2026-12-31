@@ -74,26 +74,18 @@ void main() {
     }
   });
 
+  _fixedRaces();
   _knownBugs();
 }
 
-/// STALE_FUZZ_KNOWN_BUGS=1 runs the skipped regression tests below. Kept
-/// while no known bug is open, for the next one the fuzz finds.
-// ignore: unused_element
-String? _knownBug(String reason) =>
-    Platform.environment['STALE_FUZZ_KNOWN_BUGS'] == '1' ? null : reason;
-
-/// Bugs the fuzz found, reduced to one deterministic case each. The fuzz
-/// driver avoids exactly their triggers (see "known bug" in [_FuzzRun]), so
-/// it keeps checking everything else. Fixing one: drop its `skip:` and its
-/// exclusion in the driver.
-void _knownBugs() {
-  group('found by the stale-answer fuzz', () {
+/// Races the fuzz found that the app handles; one deterministic case each,
+/// and fixed checks of the fuzz's own rules.
+void _fixedRaces() {
+  group('races found by the stale-answer fuzz', () {
     late StatefulFakeImapServer server;
     late AppDatabase db;
     late EmailRepositoryImpl emails;
 
-    /// Opens the app on [server] (filled by the test) and syncs it once.
     Future<void> open() async {
       final app = await _openApp(server);
       db = app.db;
@@ -104,28 +96,6 @@ void _knownBugs() {
 
     Future<Email> row(String messageId) async =>
         (await _rowsOf(db, messageId)).single;
-
-    setUp(() => server = _newServer());
-
-    test(
-      'a delete for good of a mail whose move to Trash is still queued '
-      'expunges the Trash mail with its old UID',
-      () async {
-        server
-          ..deliver('INBOX', 'a@test')
-          ..deliver('Trash', 'b@test');
-        await open();
-        final a = await row('a@test');
-
-        // Offline: delete (to Trash), then delete it from Trash for good.
-        expect(await emails.deleteEmail(a.id), 'Trash');
-        expect(await emails.deleteEmail(a.id), isNull);
-        await _syncCycle(emails);
-
-        expect(server.find('b@test'), isNotNull, reason: 'b was not touched');
-        expect(server.find('a@test'), isNull);
-      },
-    );
 
     test(
       'a mail another client moved away while its delete for good was sent '
@@ -186,6 +156,92 @@ void _knownBugs() {
             r'STORE +\Deleted a@test',
           ],
         );
+      },
+    );
+
+    test('the fuzz accepts a cleared \\Deleted only when it is explained', () {
+      List<String> check(
+        List<String> commands, {
+        List<_Left> left = const [],
+        Set<String?> failedDeletes = const {},
+      }) =>
+          _unrestoredDeletedClears(
+            [for (final c in commands) (command: c, messageId: 'a')],
+            left: left,
+            failedDeletes: failedDeletes,
+          );
+
+      const clear = r'STORE -\Deleted';
+      expect(check([clear, r'STORE +\Deleted']), isEmpty, reason: 'restored');
+      expect(check([clear, 'EXPUNGE']), isEmpty, reason: 'expunged');
+      expect(
+        check([clear], left: [(hit: 1, messageId: 'a')]),
+        isEmpty,
+        reason: 'moved away after the clear',
+      );
+      expect(check([clear], failedDeletes: {'a'}), isEmpty, reason: 'undo');
+      expect(check([clear]), hasLength(1), reason: 'never restored');
+      expect(
+        check([r'STORE +\Deleted', clear]),
+        hasLength(1),
+        reason: 'a restore must come after the clear',
+      );
+      expect(
+        check([clear], left: [(hit: 0, messageId: 'a')]),
+        hasLength(1),
+        reason: 'it left before the clear',
+      );
+    });
+  });
+}
+
+/// STALE_FUZZ_KNOWN_BUGS=1 runs the skipped regression tests below. Kept
+/// while no known bug is open, for the next one the fuzz finds.
+// ignore: unused_element
+String? _knownBug(String reason) =>
+    Platform.environment['STALE_FUZZ_KNOWN_BUGS'] == '1' ? null : reason;
+
+/// Bugs the fuzz found, reduced to one deterministic case each. The fuzz
+/// driver avoids exactly their triggers (see "known bug" in [_FuzzRun]), so
+/// it keeps checking everything else. Fixing one: drop its `skip:` and its
+/// exclusion in the driver.
+void _knownBugs() {
+  group('found by the stale-answer fuzz', () {
+    late StatefulFakeImapServer server;
+    late AppDatabase db;
+    late EmailRepositoryImpl emails;
+
+    /// Opens the app on [server] (filled by the test) and syncs it once.
+    Future<void> open() async {
+      final app = await _openApp(server);
+      db = app.db;
+      emails = app.emails;
+      addTearDown(db.close);
+      await _syncCycle(emails);
+    }
+
+    Future<Email> row(String messageId) async =>
+        (await _rowsOf(db, messageId)).single;
+
+    setUp(() => server = _newServer());
+
+    test(
+      'a delete for good of a mail whose move to Trash is still queued '
+      'expunges the Trash mail with its old UID',
+      () async {
+        server
+          ..deliver('INBOX', 'a@test')
+          ..deliver('Trash', 'b@test');
+        await open();
+        final a = await row('a@test');
+
+        // Offline: delete (to Trash), then delete it from Trash for good.
+        expect(await emails.deleteEmail(a.id), 'Trash');
+        expect(await emails.deleteEmail(a.id), isNull);
+        await _syncCycle(emails);
+
+        expect(server.find('b@test'), isNotNull, reason: 'b was not touched');
+        expect(server.find('a@test'), isNull);
       },
     );
 
@@ -739,6 +795,39 @@ StatefulFakeImapServer _newServer() => StatefulFakeImapServer(
       uidValidityByFolder: {'INBOX': 11, 'Archive': 22, 'Trash': 33},
     );
 
+/// Mail another client took away from under its UID: the length of
+/// [StatefulFakeImapServer.hits] at that moment, and its Message-ID.
+typedef _Left = ({int hit, String messageId});
+
+/// The `STORE -\Deleted` hits in [hits] that left a mail without the
+/// `\Deleted` it had. Each must be followed by one of:
+/// - a `STORE +\Deleted` of the mail (the restore after an `EXPUNGE`
+///   without UIDPLUS, [deleteAndExpungeUids]);
+/// - an `EXPUNGE` of it;
+/// - the mail leaving its folder ([left]): the restore by UID then names
+///   nothing;
+/// or the mail's own delete for good failed ([failedDeletes]): the undo of
+/// a refused EXPUNGE (SYNC.md §6).
+List<String> _unrestoredDeletedClears(
+  List<FakeServerHit> hits, {
+  required List<_Left> left,
+  required Set<String?> failedDeletes,
+}) =>
+    [
+      for (final (i, hit) in hits.indexed)
+        if (hit.command == r'STORE -\Deleted' &&
+            !failedDeletes.contains(hit.messageId) &&
+            !hits.skip(i + 1).any(
+                  (h) =>
+                      h.messageId == hit.messageId &&
+                      (h.command == r'STORE +\Deleted' ||
+                          h.command == 'EXPUNGE'),
+                ) &&
+            !left.any((l) => l.messageId == hit.messageId && l.hit > i))
+          '${hit.command} hit ${hit.messageId} (#$i), and its `\\Deleted` '
+              'never came back',
+    ];
+
 /// As if the 15-minute flag reconcile of [folder] were due.
 Future<void> _expireFlagReconcile(AppDatabase db, String folder) =>
     (db.delete(db.syncStates)
@@ -827,6 +916,10 @@ class _FuzzRun {
   /// Errors thrown by what [_onAnswer] ran. They must not reach the app: it
   /// would take them for an IMAP error (and e.g. read "no match").
   final _hookErrors = <String>[];
+
+  /// Mail the other client took away from under its UID (moved, expunged
+  /// or renumbered), for [_unrestoredDeletedClears].
+  final _left = <_Left>[];
 
   /// Failed changes of a mail from before its [_Intent.conflicted] was
   /// cleared: those were moot, not bugs.
@@ -1105,6 +1198,9 @@ class _FuzzRun {
       // fake would apply that session's old UIDs to the new numbering.
       final folder = _folders[_renumberRnd.nextInt(_folders.length)];
       final reverse = _renumberRnd.nextBool();
+      for (final m in _server.folders[folder]!.messages.values) {
+        _left.add((hit: _server.hits.length, messageId: m.messageId));
+      }
       _server.renumberFolder(
         folder,
         _server.folders[folder]!.uidValidity + 1000,
@@ -1143,6 +1239,7 @@ class _FuzzRun {
       ..flagged = null
       ..location = null
       ..conflicted = true;
+    _left.add((hit: _server.hits.length, messageId: messageId));
     if (r < 0.9) {
       final dest = _pick(_folders.where((f) => f != folder).toList());
       _server.moveElsewhere(messageId, dest);
@@ -1291,8 +1388,9 @@ class _FuzzRun {
         // in the folder (RFC 4315 §1, [deleteAndExpungeUids]). The other
         // client here never sets `\Deleted`, so such a mail got it from a
         // delete for good whose target another client moved away before
-        // the EXPUNGE (SYNC.md §3, "Delete for good"). Whether the mail
-        // ends up gone or kept is checked by the intent, not here.
+        // the EXPUNGE (SYNC.md §3, "Delete for good"). That mail is
+        // conflicted, so no intent checks it: [_unrestoredDeletedClears]
+        // does.
         r'STORE +\Deleted' ||
         r'STORE -\Deleted' ||
         'EXPUNGE' =>
@@ -1316,6 +1414,13 @@ class _FuzzRun {
         );
       }
     }
+    problems.addAll(
+      _unrestoredDeletedClears(
+        _server.hits,
+        left: _left,
+        failedDeletes: failedDeletes,
+      ),
+    );
     return problems;
   }
 

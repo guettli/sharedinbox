@@ -327,12 +327,16 @@ its folder notices that another client moved the mail. Sent to the UID the mail 
   Known gap: a mail another client moves away between the delete's `UID STORE
   +\Deleted` and its `EXPUNGE` takes the `\Deleted` along (a `MOVE` keeps the
   flags). The delete settles as done, and the mail shows up where it went as
-  normal mail, still flagged; an `EXPUNGE` there by any client removes it. The
-  app cannot tell this from an expunge by UID alone (the UID is gone either way)
-  and does not look for the mail elsewhere. A later expunge by the app in the
-  mail's folder without UIDPLUS keeps it: it clears that `\Deleted` for the
-  `EXPUNGE` and sets it again after (`deleteAndExpungeUids`), as for any mail
-  another client flagged.
+  normal mail, still `\Deleted`; an `EXPUNGE` there by another client removes
+  it. The app cannot tell this from an expunge by UID alone (the UID is gone
+  either way) and does not look for the mail elsewhere. The app's own later
+  expunges in that folder keep the mail (`deleteAndExpungeUids`), as any mail
+  another client marked `\Deleted`: with UIDPLUS, `UID EXPUNGE` names only the
+  app's own UIDs; without it, the app clears that `\Deleted` for the `EXPUNGE`
+  and sets it again after. That restore is skipped when the connection is lost
+  between the two, and can be refused (App Log warn
+  `imap.expunge_restore_refused`); the mail then stays without `\Deleted` and
+  is never repaired. Nothing is lost.
 - The App Log line of the carry-over names the folder the mail left (where the server
   had it), not the folder a queued move shows the row in.
 

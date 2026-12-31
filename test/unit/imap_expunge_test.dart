@@ -2,9 +2,12 @@ import 'dart:io' show SocketException;
 
 import 'package:enough_mail/enough_mail.dart' as imap;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sharedinbox/core/repositories/app_log_repository.dart';
+import 'package:sharedinbox/core/services/app_logger.dart';
 import 'package:sharedinbox/data/imap/imap_expunge.dart';
 
 import 'helpers/stateful_fake_imap.dart';
+import 'recording_app_log_repository.dart';
 
 /// EXPUNGE fails with [error] (the connection dropped), or without one is
 /// refused by the server; [restores] counts the `\Deleted` re-flags tried afterwards.
@@ -102,6 +105,40 @@ void main() {
 
       expect(isFlaggedDeleted(server, 'theirs@test'), isTrue);
       expect(server.find('mine@test'), isNotNull);
+    },
+  );
+
+  test(
+    'a refused restore of the \\Deleted flag is logged, and the mail stays',
+    () async {
+      final server = serverWith(uidPlus: false);
+      final mine = server.deliver('Trash', 'mine@test');
+      final theirs =
+          server.deliver('Trash', 'theirs@test', flags: [r'\Deleted']);
+      final client = await select(server.connect());
+      server.beforeAnswer = (command) async {
+        // The restore after the EXPUNGE is refused.
+        if (command == 'EXPUNGE (Trash)') {
+          server.refuses = (messageId) => messageId == 'theirs@test';
+        }
+      };
+      final logs = RecordingAppLogRepository();
+
+      await deleteAndExpungeUids(
+        client,
+        [mine.uid],
+        appLogger: AppLogger(logs),
+        accountId: 'acc-1',
+      );
+
+      expect(server.find('mine@test'), isNull);
+      expect(server.find('theirs@test'), isNotNull);
+      expect(isFlaggedDeleted(server, 'theirs@test'), isFalse);
+      final warn = logs.rows.single;
+      expect(warn.event, 'imap.expunge_restore_refused');
+      expect(warn.level, AppLogLevel.warn);
+      expect(warn.accountId, 'acc-1');
+      expect(warn.dataJson, contains('${theirs.uid}'));
     },
   );
 

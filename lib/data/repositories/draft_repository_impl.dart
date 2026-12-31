@@ -526,7 +526,12 @@ class DraftRepositoryImpl extends DraftRepository {
       final uid = int.tryParse(tombstone.serverId);
       if (uid != null) {
         try {
-          await deleteAndExpungeUids(client, [uid]);
+          await deleteAndExpungeUids(
+            client,
+            [uid],
+            appLogger: _appLogger,
+            accountId: accountId,
+          );
         } catch (_) {
           // Already gone or transient error — drop the tombstone anyway so
           // we don't retry forever.
@@ -691,7 +696,12 @@ class DraftRepositoryImpl extends DraftRepository {
       final oldUidInt = int.tryParse(oldUid);
       if (oldUidInt != null) {
         try {
-          await deleteAndExpungeUids(client, [oldUidInt]);
+          await deleteAndExpungeUids(
+            client,
+            [oldUidInt],
+            appLogger: _appLogger,
+            accountId: account.id,
+          );
         } catch (_) {
           // Gone already, or the server refused: the tombstone retries.
           keptOldUid = oldUid;
