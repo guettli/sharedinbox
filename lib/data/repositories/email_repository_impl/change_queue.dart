@@ -1163,7 +1163,13 @@ extension _ChangeQueue on EmailRepositoryImpl {
       if (moved?['uidValidity'] case final int validity) {
         payload['uidValidity'] = validity;
       }
-      if (!stillMoved) payload.remove(_uidAfterMoveKey);
+      // A cancelled move that was marked itself named a UID the source
+      // may give another mail (a row whose UID a UIDVALIDITY change
+      // released, [_markUidAfterQueuedMove]): the change pointed back
+      // there keeps the mark, or its stamp would claim that mail.
+      if (!stillMoved && moved?[_uidAfterMoveKey] != true) {
+        payload.remove(_uidAfterMoveKey);
+      }
       await (_db.update(_db.pendingChanges)
             ..where((t) => t.id.equals(change.id)))
           .write(PendingChangesCompanion(payload: Value(jsonEncode(payload))));

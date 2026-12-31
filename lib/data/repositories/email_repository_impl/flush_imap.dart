@@ -676,6 +676,26 @@ extension _FlushImap on EmailRepositoryImpl {
         'has no Message-ID to find it by',
       );
     }
+    // Acted on only when exactly one copy in the source matches, as a
+    // marked flag change or delete ([_uidAfterUnansweredMove]): the move
+    // below takes the highest matching UID, which may be another copy
+    // with a row of its own. A row whose UID a UIDVALIDITY change released
+    // and that no re-match found again often has such a Message-ID: the
+    // re-match skips one that is not unique. None: the move may have
+    // happened already, which the destination tells.
+    final inSource = await _searchUidsByMessageId(
+      client,
+      mailboxPath,
+      messageId,
+      throwOnFailure: true,
+      select: false,
+    );
+    if (inSource.length > 1) {
+      throw _ImapMessageGoneException(
+        'the move queued before this one reported no new UID, and more than '
+        'one message in $mailboxPath matches its Message-ID',
+      );
+    }
     await _retryImapMoveByMessageId(
       client,
       row: row,
