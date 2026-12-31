@@ -344,6 +344,53 @@ void main() {
       expect((e.id, e.mailboxPath), (id, 'Jobs'));
     });
 
+    // A move the other client made first is rewritten to its own
+    // destination and acked as already done: it takes the mail out of
+    // nowhere, so it does not explain the mail vanishing from there later
+    // (#1497 review, see #1402).
+    test('a move acked as already in its destination explains no absence',
+        () async {
+      await open();
+      final id = (await rowOfA()).id;
+      await emails.setFlag(id, seen: true);
+      await emails.moveEmail(id, 'Archive');
+      server.moveElsewhere('a@test', 'Archive');
+
+      await flush();
+      await sync('INBOX');
+      await sync('Archive');
+      await flush();
+      final acked = (await rigOps()).singleWhere((c) => c.changeType == 'move');
+      final ackedPayload = payloadOf(acked);
+      expect(
+        (acked.state, ackedPayload['mailboxPath'], ackedPayload['dest']),
+        ('acked', 'Archive', 'Archive'),
+      );
+
+      server.moveElsewhere('a@test', 'Jobs');
+      await emails.setFlag(id, flagged: true);
+      await flush();
+      expect(server.find('a@test')!.message.flagged, isFalse);
+
+      // Source first: Archive finds it gone, Jobs adopts the row.
+      await sync('Archive');
+      await sync('Jobs');
+      final payload = payloadOf((await unsettledChanges(db)).single);
+      expect(
+        (payload['mailboxPath'], payload['uid'], payload['srcVanished']),
+        ('Jobs', 1, null),
+      );
+
+      await flush();
+
+      final onServer = server.find('a@test')!;
+      expect((onServer.folder.path, onServer.message.flagged), ('Jobs', true));
+      expect(await unsettledChanges(db), isEmpty);
+      final e = await rowOfA();
+      expect((e.id, e.mailboxPath, e.isFlagged), (id, 'Jobs', true));
+      expect(await rigProblems(), isEmpty);
+    });
+
     test(
         'with a Message-ID: a failed move shows its subject, and Retry moves '
         'the mail from where it is now', () async {

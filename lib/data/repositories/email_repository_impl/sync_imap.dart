@@ -1510,7 +1510,10 @@ extension _SyncImap on EmailRepositoryImpl {
   /// of another folder: an acked move into [mailboxPath] whose new UID was
   /// learnt put the mail here, so its vanishing from here is another
   /// client's doing, and the row must wait for (or be matched to) the
-  /// mail's new place like any other (see #1402).
+  /// mail's new place like any other (see #1402). Nor a move whose source
+  /// is its destination: another client moved the mail there first, the
+  /// carry-over pointed the move at it ([_rewritePendingChangeUids]) and
+  /// the flush acked it as already done; it took nothing out.
   Future<Set<String>> _rowsWithPlacementChange(
     List<String> emailIds,
     String mailboxPath,
@@ -1530,7 +1533,7 @@ extension _SyncImap on EmailRepositoryImpl {
           .get();
       found.addAll([
         for (final r in rows)
-          if ((_placementSource(r) ?? mailboxPath) == mailboxPath &&
+          if (_takesOutOf(r, mailboxPath) &&
               (r.state == _ackedState || !_addressesVanishedUid(r)))
             r.resourceId,
       ]);

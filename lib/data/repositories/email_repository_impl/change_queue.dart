@@ -221,6 +221,14 @@ String? _placementSource(PendingChangeRow change) {
   };
 }
 
+/// Whether placement [change] takes its mail out of [mailboxPath]: its
+/// source is [mailboxPath] (or it names none) and its destination is not
+/// (a delete names none). A move rewritten to its own destination (another
+/// client moved the mail there first) takes it out of nowhere.
+bool _takesOutOf(PendingChangeRow change, String mailboxPath) =>
+    (_placementSource(change) ?? mailboxPath) == mailboxPath &&
+    _decodePayload(change)?['dest'] != mailboxPath;
+
 /// Stamps the JMAP Email id [jmapId] of the mail on a change [payload],
 /// so the flush finds the mail on the server even when its row is gone
 /// by then.
