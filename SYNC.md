@@ -222,7 +222,17 @@ the move follows the mail to its new UID, stamped with the UIDVALIDITY that UID 
 under, and the row keeps showing its queued flag until the change is sent (a newer change
 of the same flag on the other row wins). A read or star change the server acked at the
 old location is dropped then: the flush acks a `STORE` only when it hit the mail (#1326,
-below), so the mail took the flag along and the other row's read has it. With no such row, or more than one (e.g. a Gmail
+below), so the mail took the flag along and the other row's read has it. So is the
+user's acked move (snooze, unsnooze) that put the mail into the folder it vanished from:
+it is done, and kept it would show the row in that folder again (pointed at the new UID,
+it read as a move out of the new folder not confirmed yet), where a later change of the
+row found the mail in neither folder and dropped the row (stale-answer fuzz seed 72904).
+Only the vanished row's own such moves are dropped, before the other row's changes are
+merged in (one of those may still wait for its destination). No carry-over happens for a
+row whose location a read or an ack recorded after the folder's `UID SEARCH` was sent (its
+read sequence is later): the search may predate the mail's arrival, the same rule that
+keeps the row from being marked gone.
+With no such row, or more than one (e.g. a Gmail
 mail still under two other labels), the vanished row is marked gone (and deleted once
 no change of it is left); so it is when the other row's location was recorded under an
 older UIDVALIDITY of its folder (its UID may name another mail). The carry-over waits for

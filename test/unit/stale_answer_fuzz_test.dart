@@ -161,6 +161,102 @@ void _fixedRaces() {
       },
     );
 
+    test(
+      "a mail another client moved out of the folder the user's acked move "
+      'put it in shows where it went, and a later move of it is sent from '
+      'there (seed 72904)',
+      () async {
+        server = _newServer()..deliver('Archive', 'a@test');
+        await open();
+
+        // The user moves it to Trash; the MOVE is acked and its COPYUID
+        // records the mail there. No read of Trash has confirmed it yet.
+        await emails.moveEmail((await row('a@test')).id, 'Trash');
+        await emails.flushPendingChanges(_account.id, 'pw');
+        expect((await row('a@test')).srvMailboxPath, 'Trash');
+        final acked = await (db.select(db.pendingChanges)
+              ..where((t) => t.state.equals('acked')))
+            .get();
+        expect(
+          acked.map((c) => c.changeType),
+          ['move'],
+          reason: 'race not exercised: the move is not waiting for a read',
+        );
+
+        // Another client moves it back to the Archive. The Archive's sync
+        // stores it as a new row; Trash's finds it gone and carries the
+        // row over to the Archive (Message-ID match, #1313).
+        server.moveElsewhere('a@test', 'Archive');
+        await emails.syncEmails(_account.id, 'Archive');
+        await emails.syncEmails(_account.id, 'Trash');
+        final a = await row('a@test');
+        expect(a.srvMailboxPath, 'Archive');
+        expect(
+          a.mailboxPath,
+          'Archive',
+          reason: 'the acked move to Trash is done; the mail left Trash',
+        );
+
+        // The user moves it to the Inbox: sent from the Archive, it lands.
+        await emails.moveEmail(a.id, 'INBOX');
+        await _syncCycle(emails);
+        await _syncCycle(emails);
+        expect(server.find('a@test')?.folder.path, 'INBOX');
+        expect((await row('a@test')).mailboxPath, 'INBOX');
+        expect(
+          await (db.select(db.pendingChanges)
+                ..where((t) => t.state.equals('failed')))
+              .get(),
+          isEmpty,
+        );
+      },
+    );
+
+    test(
+      "a row the user's move put in a folder after that folder's search was "
+      'answered is not carried over to another copy of its mail',
+      () async {
+        server = _newServer()..deliver('INBOX', 'a@test');
+        await open();
+        // A second copy of the mail (same Message-ID) arrives in the
+        // Archive, after Trash's last enumeration.
+        server.deliver('Archive', 'a@test');
+        await emails.syncEmails(_account.id, 'Archive');
+        final copies = await _rowsOf(db, 'a@test');
+        expect(copies, hasLength(2));
+        final inbox = copies.singleWhere((r) => r.mailboxPath == 'INBOX');
+
+        // The user moves the Inbox copy to Trash. Trash's `UID SEARCH ALL`
+        // is answered before the MOVE lands; its ack records the mail in
+        // Trash before the sync checks the rows.
+        await emails.moveEmail(inbox.id, 'Trash');
+        var flushed = false;
+        server.beforeAnswer = (command) async {
+          if (command == 'SEARCH ALL (Trash)' && !flushed) {
+            flushed = true;
+            await emails.flushPendingChanges(_account.id, 'pw');
+          }
+        };
+        await emails.syncEmails(_account.id, 'Trash');
+        server.beforeAnswer = null;
+        expect(flushed, isTrue, reason: 'race not exercised');
+        expect(server.find('a@test'), isNotNull);
+
+        final rows = await _rowsOf(db, 'a@test');
+        expect(
+          {for (final r in rows) r.id: r.mailboxPath},
+          {
+            inbox.id: 'Trash',
+            for (final r in copies)
+              if (r.id != inbox.id) r.id: 'Archive',
+          },
+          reason: 'both copies keep their rows',
+        );
+        await _syncCycle(emails);
+        expect(await _rowsOf(db, 'a@test'), hasLength(2));
+      },
+    );
+
     test('the fuzz accepts a cleared \\Deleted only when it is explained', () {
       List<String> check(
         List<String> commands, {
