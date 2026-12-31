@@ -1502,11 +1502,19 @@ extension _SyncImap on EmailRepositoryImpl {
         '$startSeq',
       );
 
-  /// Of [emailIds], the rows with a move, snooze, unsnooze or delete of the
-  /// user's that is queued, being sent, acked or parked. Not one the flush
-  /// found addressing a UID already gone ([_srcVanishedKey]): it was never
-  /// applied, so it cannot explain the mail's absence (#1327).
-  Future<Set<String>> _rowsWithPlacementChange(List<String> emailIds) async {
+  /// Of [emailIds], the rows vanished from [mailboxPath] with a move,
+  /// snooze, unsnooze or delete of the user's out of [mailboxPath] that is
+  /// queued, being sent, acked or parked. Not one the flush found
+  /// addressing a UID already gone ([_srcVanishedKey]): it was never
+  /// applied, so it cannot explain the mail's absence (#1327). Nor one out
+  /// of another folder: an acked move into [mailboxPath] whose new UID was
+  /// learnt put the mail here, so its vanishing from here is another
+  /// client's doing, and the row must wait for (or be matched to) the
+  /// mail's new place like any other (see #1402).
+  Future<Set<String>> _rowsWithPlacementChange(
+    List<String> emailIds,
+    String mailboxPath,
+  ) async {
     final found = <String>{};
     for (var i = 0; i < emailIds.length; i += 500) {
       final chunk = emailIds.sublist(i, math.min(i + 500, emailIds.length));
@@ -1522,7 +1530,9 @@ extension _SyncImap on EmailRepositoryImpl {
           .get();
       found.addAll([
         for (final r in rows)
-          if (r.state == _ackedState || !_addressesVanishedUid(r)) r.resourceId,
+          if ((_placementSource(r) ?? mailboxPath) == mailboxPath &&
+              (r.state == _ackedState || !_addressesVanishedUid(r)))
+            r.resourceId,
       ]);
     }
     return found;
@@ -1760,7 +1770,7 @@ extension _SyncImap on EmailRepositoryImpl {
         if (!isPresent(row)) row.id,
     ];
     final ownPlacement = role != 'all' && role != 'drafts' && absent.isNotEmpty
-        ? await _rowsWithPlacementChange(absent)
+        ? await _rowsWithPlacementChange(absent, mailboxPath)
         : const <String>{};
     bool mayWait(Email row) =>
         role != 'all' &&

@@ -210,6 +210,17 @@ const _srcVanishedKey = 'srcVanished';
 bool _addressesVanishedUid(PendingChangeRow change) =>
     _decodePayload(change)?[_srcVanishedKey] == true;
 
+/// The folder a move, snooze, unsnooze or delete [change] takes its mail
+/// out of (snooze and unsnooze name it `src`), or null when the payload
+/// names none.
+String? _placementSource(PendingChangeRow change) {
+  final payload = _decodePayload(change);
+  return switch (payload?['mailboxPath'] ?? payload?['src']) {
+    final String path => path,
+    _ => null,
+  };
+}
+
 /// Stamps the JMAP Email id [jmapId] of the mail on a change [payload],
 /// so the flush finds the mail on the server even when its row is gone
 /// by then.

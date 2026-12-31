@@ -163,6 +163,44 @@ void main() {
       expect(await unsettledChanges(db), isEmpty);
     });
 
+    // Seed 71432 of the stale-answer fuzz (see #1402): the user's own acked
+    // move into Archive does not explain the mail vanishing from Archive.
+    // The row waited for nothing, the other folder's sync stored a second
+    // row, and the star stayed behind at the old UID until it failed.
+    test('after the user moved it there (move acked, not yet confirmed)',
+        () async {
+      final id = (await rowOfA()).id;
+      await emails.moveEmail(id, 'Archive');
+      await flush();
+      final moved = await rowOfA();
+      expect((moved.srvMailboxPath, moved.srvUid), ('Archive', 2));
+      expect([for (final c in await rigOps()) c.state], ['acked']);
+
+      server.moveElsewhere('a@test', 'Jobs');
+      await emails.setFlag(id, flagged: true);
+      await flush();
+      expect(server.find('a@test')!.message.flagged, isFalse);
+
+      // Source first: Archive finds it gone, Jobs adopts the row.
+      await sync('Archive');
+      await sync('Jobs');
+      final payload = payloadOf((await unsettledChanges(db)).single);
+      expect(
+        (payload['mailboxPath'], payload['uid'], payload['srcVanished']),
+        ('Jobs', 1, null),
+      );
+
+      await flush();
+
+      final onServer = server.find('a@test')!;
+      expect(onServer.folder.path, 'Jobs');
+      expect(onServer.message.flagged, isTrue);
+      expect(await unsettledChanges(db), isEmpty);
+      final e = await rowOfA();
+      expect((e.id, e.mailboxPath, e.isFlagged), (id, 'Jobs', true));
+      expect(await rigProblems(), isEmpty);
+    });
+
     test('fails visibly when the mail was deleted elsewhere', () async {
       final id = (await rowOfA()).id;
       await emails.setFlag(id, seen: true);
