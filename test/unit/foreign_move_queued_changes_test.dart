@@ -78,6 +78,34 @@ void main() {
   Map<String, dynamic> payloadOf(PendingChangeRow change) =>
       jsonDecode(change.payload) as Map<String, dynamic>;
 
+  // The mail sits in Archive with the user's move there acked. Another client
+  // moves it on to Jobs and the user stars it: the star misses, then Archive
+  // finds the mail gone, Jobs adopts the row, and the star lands in Jobs.
+  Future<void> starFollowsMoveOnToJobs(String id) async {
+    server.moveElsewhere('a@test', 'Jobs');
+    await emails.setFlag(id, flagged: true);
+    await flush();
+    expect(server.find('a@test')!.message.flagged, isFalse);
+
+    // Source first: Archive finds it gone, Jobs adopts the row.
+    await sync('Archive');
+    await sync('Jobs');
+    final payload = payloadOf((await unsettledChanges(db)).single);
+    expect(
+      (payload['mailboxPath'], payload['uid'], payload['srcVanished']),
+      ('Jobs', 1, null),
+    );
+
+    await flush();
+
+    final onServer = server.find('a@test')!;
+    expect((onServer.folder.path, onServer.message.flagged), ('Jobs', true));
+    expect(await unsettledChanges(db), isEmpty);
+    final e = await rowOfA();
+    expect((e.id, e.mailboxPath, e.isFlagged), (id, 'Jobs', true));
+    expect(await rigProblems(), isEmpty);
+  }
+
   group('#1326: a flag change queued before another client moved the mail', () {
     setUp(open);
 
@@ -176,29 +204,7 @@ void main() {
       expect((moved.srvMailboxPath, moved.srvUid), ('Archive', 2));
       expect([for (final c in await rigOps()) c.state], ['acked']);
 
-      server.moveElsewhere('a@test', 'Jobs');
-      await emails.setFlag(id, flagged: true);
-      await flush();
-      expect(server.find('a@test')!.message.flagged, isFalse);
-
-      // Source first: Archive finds it gone, Jobs adopts the row.
-      await sync('Archive');
-      await sync('Jobs');
-      final payload = payloadOf((await unsettledChanges(db)).single);
-      expect(
-        (payload['mailboxPath'], payload['uid'], payload['srcVanished']),
-        ('Jobs', 1, null),
-      );
-
-      await flush();
-
-      final onServer = server.find('a@test')!;
-      expect(onServer.folder.path, 'Jobs');
-      expect(onServer.message.flagged, isTrue);
-      expect(await unsettledChanges(db), isEmpty);
-      final e = await rowOfA();
-      expect((e.id, e.mailboxPath, e.isFlagged), (id, 'Jobs', true));
-      expect(await rigProblems(), isEmpty);
+      await starFollowsMoveOnToJobs(id);
     });
 
     test('fails visibly when the mail was deleted elsewhere', () async {
@@ -367,28 +373,7 @@ void main() {
         ('acked', 'Archive', 'Archive'),
       );
 
-      server.moveElsewhere('a@test', 'Jobs');
-      await emails.setFlag(id, flagged: true);
-      await flush();
-      expect(server.find('a@test')!.message.flagged, isFalse);
-
-      // Source first: Archive finds it gone, Jobs adopts the row.
-      await sync('Archive');
-      await sync('Jobs');
-      final payload = payloadOf((await unsettledChanges(db)).single);
-      expect(
-        (payload['mailboxPath'], payload['uid'], payload['srcVanished']),
-        ('Jobs', 1, null),
-      );
-
-      await flush();
-
-      final onServer = server.find('a@test')!;
-      expect((onServer.folder.path, onServer.message.flagged), ('Jobs', true));
-      expect(await unsettledChanges(db), isEmpty);
-      final e = await rowOfA();
-      expect((e.id, e.mailboxPath, e.isFlagged), (id, 'Jobs', true));
-      expect(await rigProblems(), isEmpty);
+      await starFollowsMoveOnToJobs(id);
     });
 
     test(
