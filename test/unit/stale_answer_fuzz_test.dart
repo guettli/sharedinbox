@@ -753,6 +753,70 @@ void _knownBugs() {
         expect((await row('a@test')).isFlagged, isFalse);
       },
     );
+
+    test(
+      'mails moved while the searches for other mails of the same FETCH '
+      'answer are on their way do not fail the sync (seed 50)',
+      () async {
+        const mids = ['a@test', 'b@test', 'c@test'];
+        for (final mid in mids) {
+          server.deliver('Archive', mid);
+        }
+        await open();
+        // All into INBOX: their rows follow by COPYUID, and the next INBOX
+        // sync fetches their UIDs as new ones.
+        for (final mid in mids) {
+          await emails.moveEmail((await row(mid)).id, 'INBOX');
+        }
+        await emails.flushPendingChanges(_account.id, 'pw');
+
+        // The user files a mail again and a flush sends that: its row is
+        // placed after the FETCH answer was fixed, so the sync searches
+        // INBOX for it before writing it.
+        final filed = <String>[];
+        Future<void> fileNext() async {
+          final mid = mids[filed.length];
+          filed.add(mid);
+          await emails.moveEmail((await row(mid)).id, 'Archive');
+          await emails.flushPendingChanges(_account.id, 'pw');
+        }
+
+        server.beforeAnswer = (command) async {
+          if (filed.isEmpty && command == 'FETCH headers (INBOX)') {
+            await fileNext();
+          } else if (filed.isNotEmpty &&
+              filed.length < mids.length &&
+              command.startsWith('SEARCH HEADER Message-ID') &&
+              command.contains(filed.last) &&
+              command.endsWith('(INBOX)')) {
+            // While the search for the mail filed last is on its way, the
+            // next one goes the same way: a mail of the answer placed after
+            // the searches were chosen.
+            await fileNext();
+          }
+        };
+        // Threw "The FETCH answer for INBOX is outdated".
+        await emails.syncEmails(_account.id, 'INBOX');
+        server.beforeAnswer = null;
+
+        expect(filed, mids, reason: 'race not exercised');
+        for (final mid in mids) {
+          expect(server.find(mid)?.folder.path, 'Archive');
+          final rows = await _rowsOf(db, mid);
+          expect(rows, hasLength(1), reason: mid);
+          expect(rows.single.mailboxPath, 'Archive', reason: mid);
+        }
+        await _syncCycle(emails);
+        for (final mid in mids) {
+          final r = await row(mid);
+          expect(
+            (r.mailboxPath, r.srvMailboxPath, r.srvUid),
+            ('Archive', 'Archive', server.find(mid)!.message.uid),
+            reason: mid,
+          );
+        }
+      },
+    );
   });
 }
 

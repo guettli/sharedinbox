@@ -19,10 +19,14 @@ const _imapUpsertChunk = 100;
 /// A chunk of an IMAP fetch upsert found a mail of the answer placed
 /// elsewhere (or a change of it queued) after the answer was fixed, with no
 /// search telling whether the folder still has it: storing it could bring
-/// a moved mail back as a new row, skipping it could lose it. The fetch
-/// ends; its checkpoint stays, and the next sync fetches the rest again
-/// (#1317). Before the chunks, the single transaction failed with
-/// SQLITE_BUSY_SNAPSHOT in this case.
+/// a moved mail back as a new row, skipping it could lose it. The chunk's
+/// transaction rolls back, the mail is searched for, and the chunk is
+/// written again (#1317). It used to end the sync with this error, shown
+/// as "Sync failed" though nothing was wrong: a flush (or the other
+/// isolate) that moves a mail of the chunk while the search for another
+/// one is on its way is enough (stale-answer fuzz seed 50). Before the
+/// chunks, the single transaction failed with SQLITE_BUSY_SNAPSHOT in this
+/// case.
 class _FetchAnswerOutdated implements Exception {
   _FetchAnswerOutdated(this.mailboxPath);
 
@@ -30,7 +34,7 @@ class _FetchAnswerOutdated implements Exception {
 
   @override
   String toString() => 'The FETCH answer for $mailboxPath is outdated: a '
-      'mail of it was moved meanwhile; it is fetched again by the next sync';
+      'mail of it was moved meanwhile';
 }
 
 /// Marks an IMAP checkpoint whose next sync must be a full fetch (a force
@@ -835,8 +839,8 @@ extension _SyncImap on EmailRepositoryImpl {
     // mail moved or deleted meanwhile from coming back as a new row (the
     // queued changes, the rows placed since [read]) is read again in each
     // chunk's transaction. A Message-ID that turns up there without the
-    // search below ends the fetch ([_FetchAnswerOutdated]): the checkpoint
-    // stays, and the next sync fetches again. Each chunk's logging, threads
+    // search below rolls the chunk back ([_FetchAnswerOutdated]); it is
+    // searched for, and the chunk written again. Each chunk's logging, threads
     // and arrival matching run right after it committed. The re-match
     // candidates are read once: [rematched] and the gated adoption keep a
     // row from being adopted twice.
@@ -853,9 +857,6 @@ extension _SyncImap on EmailRepositoryImpl {
         for (final msg in chunk)
           if (normaliseMessageId(msg.envelope?.messageId) case final mid?) mid,
       ];
-      // The network search outside the transaction; the check inside.
-      await refreshPending();
-      await search(chunkMids);
       final affectedThreads = <String>{};
       // (folder shown before, thread id) of existing rows whose folder
       // changed.
@@ -868,178 +869,196 @@ extension _SyncImap on EmailRepositoryImpl {
       // logged after the transaction so "Show Logs" starts with the fetch
       // (#920).
       final newlyStored = <(String, String?, int?)>[];
-      await _db.transaction(() async {
+      // The network search outside the transaction; the check inside. A
+      // mail of the chunk placed elsewhere during a search (a flush, the
+      // other isolate) was not searched for: it is searched now, and the
+      // chunk written again. Each round searches at least one more
+      // Message-ID of the chunk ([searched]), so this ends.
+      for (;;) {
         await refreshPending();
-        final unsearched = (await needSearch(chunkMids)).difference(searched);
-        if (unsearched.isNotEmpty) throw _FetchAnswerOutdated(mailboxPath);
-        for (final msg in chunk) {
-          final envelope = msg.envelope;
-          if (envelope == null) {
-            log(
-              'IMAP: skipping message with no envelope (uid=${msg.uid}, mailbox=$mailboxPath)',
-            );
-            continue;
-          }
-          final uid = msg.uid;
-          if (uid == null) {
-            log('IMAP: skipping message with no uid (mailbox=$mailboxPath)');
-            continue;
-          }
-          // The row the server's message already has, found by where the
-          // server has it, never by the shown folder: behind a queued move
-          // that is already the destination (SYNC-REDESIGN.md §8 phase 2).
-          // Without one, the message gets a new row with a new id.
-          final msgId = normaliseMessageId(envelope.messageId);
-          final atLocation = await _rowAtImapLocation(
-            account.id,
-            mailboxPath,
-            uid,
-            uidValidity: uidValidity,
-          );
-          // A row recorded without a UIDVALIDITY matches this UID under any
-          // one; when it holds another mail (its Message-ID differs), the UID
-          // was reused: it is not this mail's row, and must not take its
-          // headers over its own body and attachments. The deletion
-          // reconcile marks it gone once a stamped row holds the UID.
-          final storedMsgId = normaliseMessageId(atLocation?.messageId);
-          final reused = atLocation != null &&
-              atLocation.srvUidValidity == null &&
-              uidValidity != null &&
-              uidValidity != 0 &&
-              msgId != null &&
-              storedMsgId != null &&
-              storedMsgId != msgId;
-          // No row at this location: after a UIDVALIDITY change, the row the
-          // mail had under the old one, matched by its Message-ID (unique on
-          // both sides), takes it and keeps its id, body and attachments.
-          final known = (reused ? null : atLocation) ??
-              await _adoptRematch(
-                read,
-                candidates[msgId],
-                mailboxPath: mailboxPath,
-                uid: uid,
-                uidValidity: validity,
-                rematched: rematched,
+        await search(chunkMids);
+        try {
+          await _db.transaction(() async {
+            await refreshPending();
+            final unsearched =
+                (await needSearch(chunkMids)).difference(searched);
+            if (unsearched.isNotEmpty) throw _FetchAnswerOutdated(mailboxPath);
+            for (final msg in chunk) {
+              final envelope = msg.envelope;
+              if (envelope == null) {
+                log(
+                  'IMAP: skipping message with no envelope (uid=${msg.uid}, mailbox=$mailboxPath)',
+                );
+                continue;
+              }
+              final uid = msg.uid;
+              if (uid == null) {
+                log('IMAP: skipping message with no uid (mailbox=$mailboxPath)');
+                continue;
+              }
+              // The row the server's message already has, found by where the
+              // server has it, never by the shown folder: behind a queued move
+              // that is already the destination (SYNC-REDESIGN.md §8 phase 2).
+              // Without one, the message gets a new row with a new id.
+              final msgId = normaliseMessageId(envelope.messageId);
+              final atLocation = await _rowAtImapLocation(
+                account.id,
+                mailboxPath,
+                uid,
+                uidValidity: uidValidity,
               );
-          // Don't bring back, as a new row, a mail the user moved or deleted
-          // from here: its row has left this location (a move's answer
-          // relocated it), but the change is still queued, being sent or
-          // acked. `UID lastUid+1:*` can even return a UID smaller than
-          // `lastUid+1` because RFC 3501 §6.4.4 reverses `n:*` to `*:n` when
-          // `n` exceeds the largest UID. A row still recorded here keeps its
-          // pending change folded over what is written below.
-          if (known == null && pendingByUid.containsKey(uid)) {
-            log(
-              'IMAP: skipping insert for uid=$uid in $mailboxPath '
-              '(${pendingByUid[uid]!.state} ${pendingByUid[uid]!.changeType})',
-            );
-            continue;
-          }
-          // The same when the UID cannot tell: a change queued under an
-          // older UIDVALIDITY of this folder (its UID names another mail now),
-          // or a row of this Message-ID placed elsewhere after this FETCH
-          // started (a move sent from where the user saw the mail). The
-          // answer lists a mail that a search sent after it no longer finds
-          // at this UID: the answer predates the move or delete. A copy still
-          // there (a second one that arrived, a change not applied yet) is
-          // found by the search and gets its row.
-          final nowUids = msgId == null ? null : nowUidsByMessageId[msgId];
-          if (known == null && nowUids != null && !nowUids.contains(uid)) {
-            log(
-              'IMAP: skipping insert for uid=$uid in $mailboxPath (the '
-              'folder no longer has its Message-ID there: an answer from '
-              'before a move or delete of it)',
-            );
-            continue;
-          }
-          bytes += msg.size ?? 0;
-          final emailId = known?.id ?? _newId(account.id);
-          final serverEmailId = serverEmailIdByUid[uid];
-          final inReplyTo = normaliseMessageId(envelope.inReplyTo);
-          final refs = normaliseReferences(msg.getHeaderValue('References'));
-          final listUnsubscribe =
-              msg.getHeaderValue('List-Unsubscribe')?.trim();
-          // Re-decode Subject from the raw header enough_mail stashed on the
-          // message during envelope parsing (#418). `envelope.subject` uses
-          // MailCodec.decodeHeader, which leaves stray spaces around ü/ö/ä
-          // when adjacent encoded-words differ in charset case or are folded
-          // with a tab.
-          final subject = decodeMailHeader(msg.getHeaderValue('Subject')) ??
-              envelope.subject;
-          final threadId = _computeThreadId(
+              // A row recorded without a UIDVALIDITY matches this UID under any
+              // one; when it holds another mail (its Message-ID differs), the UID
+              // was reused: it is not this mail's row, and must not take its
+              // headers over its own body and attachments. The deletion
+              // reconcile marks it gone once a stamped row holds the UID.
+              final storedMsgId = normaliseMessageId(atLocation?.messageId);
+              final reused = atLocation != null &&
+                  atLocation.srvUidValidity == null &&
+                  uidValidity != null &&
+                  uidValidity != 0 &&
+                  msgId != null &&
+                  storedMsgId != null &&
+                  storedMsgId != msgId;
+              // No row at this location: after a UIDVALIDITY change, the row the
+              // mail had under the old one, matched by its Message-ID (unique on
+              // both sides), takes it and keeps its id, body and attachments.
+              final known = (reused ? null : atLocation) ??
+                  await _adoptRematch(
+                    read,
+                    candidates[msgId],
+                    mailboxPath: mailboxPath,
+                    uid: uid,
+                    uidValidity: validity,
+                    rematched: rematched,
+                  );
+              // Don't bring back, as a new row, a mail the user moved or deleted
+              // from here: its row has left this location (a move's answer
+              // relocated it), but the change is still queued, being sent or
+              // acked. `UID lastUid+1:*` can even return a UID smaller than
+              // `lastUid+1` because RFC 3501 §6.4.4 reverses `n:*` to `*:n` when
+              // `n` exceeds the largest UID. A row still recorded here keeps its
+              // pending change folded over what is written below.
+              if (known == null && pendingByUid.containsKey(uid)) {
+                log(
+                  'IMAP: skipping insert for uid=$uid in $mailboxPath '
+                  '(${pendingByUid[uid]!.state} ${pendingByUid[uid]!.changeType})',
+                );
+                continue;
+              }
+              // The same when the UID cannot tell: a change queued under an
+              // older UIDVALIDITY of this folder (its UID names another mail now),
+              // or a row of this Message-ID placed elsewhere after this FETCH
+              // started (a move sent from where the user saw the mail). The
+              // answer lists a mail that a search sent after it no longer finds
+              // at this UID: the answer predates the move or delete. A copy still
+              // there (a second one that arrived, a change not applied yet) is
+              // found by the search and gets its row.
+              final nowUids = msgId == null ? null : nowUidsByMessageId[msgId];
+              if (known == null && nowUids != null && !nowUids.contains(uid)) {
+                log(
+                  'IMAP: skipping insert for uid=$uid in $mailboxPath (the '
+                  'folder no longer has its Message-ID there: an answer from '
+                  'before a move or delete of it)',
+                );
+                continue;
+              }
+              bytes += msg.size ?? 0;
+              final emailId = known?.id ?? _newId(account.id);
+              final serverEmailId = serverEmailIdByUid[uid];
+              final inReplyTo = normaliseMessageId(envelope.inReplyTo);
+              final refs =
+                  normaliseReferences(msg.getHeaderValue('References'));
+              final listUnsubscribe =
+                  msg.getHeaderValue('List-Unsubscribe')?.trim();
+              // Re-decode Subject from the raw header enough_mail stashed on the
+              // message during envelope parsing (#418). `envelope.subject` uses
+              // MailCodec.decodeHeader, which leaves stray spaces around ü/ö/ä
+              // when adjacent encoded-words differ in charset case or are folded
+              // with a tab.
+              final subject = decodeMailHeader(msg.getHeaderValue('Subject')) ??
+                  envelope.subject;
+              final threadId = _computeThreadId(
+                    messageId: msgId,
+                    inReplyTo: inReplyTo,
+                    references: refs,
+                    subject: subject,
+                    date: envelope.date,
+                  ) ??
+                  emailId;
+              affectedThreads.add(threadId);
+
+              final keywords = ServerKeywords.imap(msg.flags);
+
+              final isNew = known == null;
+              final headers = ServerRowHeaders(
+                uid: uid,
+                subject: subject,
+                sentAt: envelope.date,
+                // The server's arrival time, like JMAP `receivedAt`. Never
+                // the local fetch time when the server knows better: mail
+                // without a Date header used to be re-dated to "now" on every
+                // re-fetch, so a resync or reinstall moved it to the top.
+                receivedAt: parseImapDateTime(msg.internalDate) ??
+                    envelope.date ??
+                    DateTime.now(),
+                fromJson: _encodeAddresses(envelope.from),
+                toJson: _encodeAddresses(envelope.to),
+                ccJson: _encodeAddresses(envelope.cc),
+                replyToJson: _encodeAddresses(envelope.replyTo),
+                bccJson: _encodeAddresses(envelope.bcc),
+                sizeBytes: msg.size,
+                preview: previewFromSnippet(msg, previewSnippetByUid[uid]),
+                // enough_mail counts parts with Content-Disposition: attachment;
+                // JMAP's hasAttachment (below) is server-defined, so the two
+                // protocols may disagree on e.g. inline images.
+                hasAttachment: msg.hasAttachments(),
+                threadId: threadId,
                 messageId: msgId,
                 inReplyTo: inReplyTo,
                 references: refs,
-                subject: subject,
-                date: envelope.date,
-              ) ??
-              emailId;
-          affectedThreads.add(threadId);
-
-          final keywords = ServerKeywords.imap(msg.flags);
-
-          final isNew = known == null;
-          final headers = ServerRowHeaders(
-            uid: uid,
-            subject: subject,
-            sentAt: envelope.date,
-            // The server's arrival time, like JMAP `receivedAt`. Never
-            // the local fetch time when the server knows better: mail
-            // without a Date header used to be re-dated to "now" on every
-            // re-fetch, so a resync or reinstall moved it to the top.
-            receivedAt: parseImapDateTime(msg.internalDate) ??
-                envelope.date ??
-                DateTime.now(),
-            fromJson: _encodeAddresses(envelope.from),
-            toJson: _encodeAddresses(envelope.to),
-            ccJson: _encodeAddresses(envelope.cc),
-            replyToJson: _encodeAddresses(envelope.replyTo),
-            bccJson: _encodeAddresses(envelope.bcc),
-            sizeBytes: msg.size,
-            preview: previewFromSnippet(msg, previewSnippetByUid[uid]),
-            // enough_mail counts parts with Content-Disposition: attachment;
-            // JMAP's hasAttachment (below) is server-defined, so the two
-            // protocols may disagree on e.g. inline images.
-            hasAttachment: msg.hasAttachments(),
-            threadId: threadId,
-            messageId: msgId,
-            inReplyTo: inReplyTo,
-            references: refs,
-            listUnsubscribeHeader: listUnsubscribe,
-            // A previously captured id stays when this fetch could not read
-            // one (null is not written).
-            serverEmailId: serverEmailId,
-            srvUid: uid,
-            srvUidValidity: validity,
-          );
-          // The read/star/snooze state and the folder only through the
-          // server-write gate: with the row's other server facts for a new
-          // row, else on their own (a whole-row write would also overwrite the
-          // user's pending values, and a moved mail would jump back).
-          if (isNew) {
-            await _state.insertServerRow(
-              headers,
-              id: emailId,
-              accountId: account.id,
-              mailboxPath: mailboxPath,
-              keywords: keywords,
-              seq: read.seq,
-            );
-          } else {
-            await _state.writeServerHeaders(emailId, headers);
-            // The mail is here: a row marked gone by an older read shows again.
-            final moved = await read.writeLocation(emailId, mailboxPath);
-            if (moved != null && moved.changed) {
-              hiddenOrMovedThreads
-                ..add((moved.before, known.threadId ?? emailId))
-                ..add((moved.after, threadId));
+                listUnsubscribeHeader: listUnsubscribe,
+                // A previously captured id stays when this fetch could not read
+                // one (null is not written).
+                serverEmailId: serverEmailId,
+                srvUid: uid,
+                srvUidValidity: validity,
+              );
+              // The read/star/snooze state and the folder only through the
+              // server-write gate: with the row's other server facts for a new
+              // row, else on their own (a whole-row write would also overwrite the
+              // user's pending values, and a moved mail would jump back).
+              if (isNew) {
+                await _state.insertServerRow(
+                  headers,
+                  id: emailId,
+                  accountId: account.id,
+                  mailboxPath: mailboxPath,
+                  keywords: keywords,
+                  seq: read.seq,
+                );
+              } else {
+                await _state.writeServerHeaders(emailId, headers);
+                // The mail is here: a row marked gone by an older read shows again.
+                final moved = await read.writeLocation(emailId, mailboxPath);
+                if (moved != null && moved.changed) {
+                  hiddenOrMovedThreads
+                    ..add((moved.before, known.threadId ?? emailId))
+                    ..add((moved.after, threadId));
+                }
+                await read.write(emailId, keywords);
+              }
+              if (msgId != null) {
+                dissolveCandidates.add((emailId, msgId, isNew));
+              }
+              if (isNew) newlyStored.add((emailId, subject, msg.size));
             }
-            await read.write(emailId, keywords);
-          }
-          if (msgId != null) dissolveCandidates.add((emailId, msgId, isNew));
-          if (isNew) newlyStored.add((emailId, subject, msg.size));
+          });
+          break;
+        } on _FetchAnswerOutdated catch (e) {
+          log('IMAP: $e; searching again before this chunk is written');
         }
-      });
+      }
       // Outside the transaction: the app log writes through the same
       // database.
       for (final (emailId, subject, size) in newlyStored) {
