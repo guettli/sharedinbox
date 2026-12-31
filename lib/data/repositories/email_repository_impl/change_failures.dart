@@ -308,7 +308,9 @@ extension _ChangeFailures on EmailRepositoryImpl {
   /// moved it elsewhere), or whose source folder is gone. The row sits in the destination with its source
   /// UID, so there it would name whichever mail has that UID: sync would
   /// copy that mail's flags onto it, and the user's changes would act on
-  /// it (#1268). If the mail is in a third folder, sync shows it there.
+  /// it (#1268). If the mail is in a third folder, sync shows it there; a
+  /// row that already records it there (an earlier change moved it) is
+  /// kept, since that folder's fetch would not bring it back.
   /// The failed change itself stays on the Pending Changes screen; changes
   /// queued behind it find no mail and fail there too. Returns the row when
   /// it was deleted, or null (also when a change of it keeps it, hidden);
@@ -322,6 +324,26 @@ extension _ChangeFailures on EmailRepositoryImpl {
           ..where((t) => t.id.equals(failed.resourceId)))
         .getSingleOrNull();
     if (email == null || !_sameMessage(failed, email.messageId)) return null;
+    // The row records the mail in another folder than the one the change
+    // addressed: an earlier change of the row (or of a duplicate row merged
+    // into it) moved it there after this one was queued. Its absence where
+    // this change looked says nothing about that place, and sync would
+    // not show the mail there again: the folder's fetch only asks for UIDs
+    // above its checkpoint, which already covers the mail's. The row stays;
+    // with the change failed it shows where the server has it.
+    final payload = _decodePayload(failed);
+    final addressed = payload?['mailboxPath'] ?? payload?['src'];
+    if (!email.srvGone &&
+        email.srvUid != null &&
+        email.srvMailboxPath != null &&
+        addressed is String &&
+        email.srvMailboxPath != addressed) {
+      log(
+        'Change ${failed.id} failed at $addressed: keeping ${email.id}, '
+        'recorded at UID ${email.srvUid} in ${email.srvMailboxPath}',
+      );
+      return null;
+    }
     // The server has no copy here: marked gone (hidden), and deleted only
     // when no change of it is left (clean-up rule); one with a change still
     // queued keeps its row and body until that change settles.

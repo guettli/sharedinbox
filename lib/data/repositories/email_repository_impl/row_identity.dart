@@ -188,6 +188,12 @@ extension _RowIdentity on EmailRepositoryImpl {
         continue;
       }
       if (payload['uid'] is! int) continue;
+      // An acked delete for good is done: it expunged the mail at its UID,
+      // or found it gone there and did nothing (moot, #1327). Either way it
+      // does not follow the mail. Pointed at the mail's new place, it would
+      // claim that mail deleted: the new-mail fetch skips the UID ("acked
+      // delete") and the row is cleaned up with it, so the mail has no row.
+      if (row.changeType == 'delete' && row.state == _ackedState) continue;
       final addressed = payload['mailboxPath'] ?? payload['src'];
       // Addresses the mail where it was before another client moved it.
       final leftBehind = fromMailboxPath != null &&

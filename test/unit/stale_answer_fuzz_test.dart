@@ -635,6 +635,95 @@ void _knownBugs() {
     );
 
     test(
+      'a move that fails after a merged copy moved the mail on does not '
+      'drop the row (seed 71542)',
+      () async {
+        server.deliver('INBOX', 'a@test');
+        await open();
+        final a = await row('a@test');
+        // Another client files it; the user files it too, and then sees
+        // the copy sync stored in Archive and deletes that one (to Trash).
+        server.moveElsewhere('a@test', 'Archive');
+        await emails.moveEmail(a.id, 'Archive');
+        await emails.syncEmails(_account.id, 'Archive');
+        final copy =
+            (await _rowsOf(db, 'a@test')).singleWhere((r) => r.id != a.id);
+        expect(await emails.deleteEmail(copy.id), 'Trash');
+        // Then moves the first row back to the Inbox.
+        await emails.moveEmail(a.id, 'INBOX');
+
+        // The first move finds the mail in Archive and merges the copy (and
+        // its move to Trash) into the row; that move takes the mail to
+        // Trash, so the move back finds it in neither Archive nor INBOX.
+        // While the move back is sent, a sync of Trash finds the mail there
+        // under the row: its checkpoint now covers the mail's UID.
+        var archiveMoves = 0;
+        server.beforeAnswer = (command) async {
+          if (command == 'MOVE (Archive)' && ++archiveMoves == 2) {
+            await emails.syncEmails(_account.id, 'Trash');
+          }
+        };
+        await _syncCycle(emails);
+        await _syncCycle(emails);
+
+        expect(server.find('a@test')?.folder.path, 'Trash');
+        final rows = await _rowsOf(db, 'a@test');
+        expect(
+          [for (final r in rows) '${r.mailboxPath}/${r.srvUid}'],
+          ['Trash/${server.find('a@test')!.message.uid}'],
+          reason: 'the mail is in Trash: its row must stay',
+        );
+      },
+    );
+
+    test(
+      'a moot delete for good merged from a copy does not follow the mail '
+      'to where a later move puts it (seed 72844)',
+      () async {
+        server = StatefulFakeImapServer(
+          uidValidityByFolder: {'INBOX': 11, 'Archive': 22, 'Trash': 33},
+          uidPlus: false,
+        )..deliver('INBOX', 'a@test');
+        await open();
+        final a = await row('a@test');
+        // Another client puts it in Trash. The user, not knowing yet, moves
+        // it to Trash and back to the Inbox; then sees the copy sync stored
+        // in Trash and deletes that one for good; then moves the first row
+        // to Trash again and stars it.
+        server.moveElsewhere('a@test', 'Trash');
+        await emails.moveEmail(a.id, 'Trash');
+        await emails.moveEmail(a.id, 'INBOX');
+        await emails.syncEmails(_account.id, 'Trash');
+        final copy =
+            (await _rowsOf(db, 'a@test')).singleWhere((r) => r.id != a.id);
+        expect(await emails.deleteEmail(copy.id), isNull);
+        await emails.moveEmail(a.id, 'Trash');
+        await emails.setFlag(a.id, flagged: true);
+
+        // The first move finds the mail in Trash and merges the copy (and
+        // its delete) into the row. The move back takes the mail to the
+        // Inbox, so the delete finds its UID empty (moot); the last move
+        // puts the mail in Trash under a new UID, which the row, hidden by
+        // the delete, learns only through its queued star.
+        await _syncCycle(emails);
+        await _syncCycle(emails);
+
+        expect(server.hits.where((h) => h.command == 'EXPUNGE'), isEmpty);
+        final found = server.find('a@test');
+        expect(found?.folder.path, 'Trash');
+        final rows = [
+          for (final r in await _rowsOf(db, 'a@test'))
+            if (r.mailboxPath.isNotEmpty) '${r.mailboxPath}/${r.srvUid}',
+        ];
+        expect(
+          rows,
+          ['Trash/${found!.message.uid}'],
+          reason: 'the mail is in Trash: it must have a row there',
+        );
+      },
+    );
+
+    test(
       'a delete for good works on a server without UIDPLUS',
       () async {
         server = StatefulFakeImapServer(
