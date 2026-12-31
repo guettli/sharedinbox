@@ -2259,7 +2259,11 @@ class EmailStateWriter {
   /// the server no longer has the mail) until two reads contradicted it,
   /// and a change the user made meanwhile was sent to [folder], found the
   /// mail in neither folder and dropped the row (stale-answer fuzz seed
-  /// 72904). Returns whether one was dropped; the caller re-folds.
+  /// 72904). The caller makes sure they are done: the row's own (called
+  /// before a duplicate's changes are merged in; the duplicate's acked move
+  /// may still wait for its destination), recorded in [folder] by a read
+  /// no later than the one that found it missing. Returns whether one was
+  /// dropped; the caller re-folds.
   Future<bool> dropAckedMovesInto(String emailId, String folder) async {
     final ops = await (_db.select(_db.pendingChanges)
           ..where(

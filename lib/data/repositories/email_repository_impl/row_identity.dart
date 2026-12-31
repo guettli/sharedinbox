@@ -429,11 +429,18 @@ extension _RowIdentity on EmailRepositoryImpl {
   /// [copy] just arrived there ([_adoptForeignMove]): nothing happens unless
   /// both still are what they were (in another isolate a sync may have
   /// adopted or revived [row], or the copy was matched meanwhile).
+  ///
+  /// [readSeq]: the sequence of the read whose enumeration found [row]
+  /// missing from [vanishedFrom]. A row whose location a later read (or a
+  /// move's answer) recorded is not carried over (`kept`): the enumeration
+  /// may predate the mail's arrival there, as [KeywordRead.markGone] does
+  /// not mark such a row gone.
   Future<({bool kept, Email? dropped, int retargeted})> _carryOverMovedRow({
     required Email row,
     required Email copy,
     required String vanishedFrom,
     bool adopting = false,
+    int? readSeq,
   }) async {
     const gone = (kept: false, dropped: null, retargeted: 0);
     const later = (kept: true, dropped: null, retargeted: 0);
@@ -446,6 +453,7 @@ extension _RowIdentity on EmailRepositoryImpl {
           .getSingleOrNull();
       if (current == null) return later;
       if (dup == null) return gone;
+      if (readSeq != null && current.srvLocationSeq > readSeq) return later;
       if (adopting &&
           (!current.srvGone ||
               current.foreignMoveWaitSeq == null ||
@@ -483,6 +491,15 @@ extension _RowIdentity on EmailRepositoryImpl {
       // the row is gone, the delete settles as moot and the copy keeps its
       // own row.
       if (rowChanges.any((c) => c.changeType == 'delete')) return gone;
+      // The user's acked move that put the mail where it vanished from is
+      // done. Kept, the UID rewrite below pointed it at the copy's place,
+      // as a move out of there not confirmed yet: the row showed in the
+      // folder the mail had left, and a change of it sent there dropped the
+      // row (stale-answer fuzz seed 72904). Before the merge: only [row]'s
+      // own, which the checks above (it was recorded in [vanishedFrom],
+      // by a read no later than the one that found it missing) show done;
+      // an acked move of the copy may still wait for its destination.
+      await _state.dropAckedMovesInto(current.id, vanishedFrom);
       await _mergeDuplicateRow(dropId: dup.id, keepId: current.id);
       // Read and star changes acked in the folder the mail left: the flush
       // acks a STORE only when it hit the mail (#1326), so the mail took
@@ -490,12 +507,6 @@ extension _RowIdentity on EmailRepositoryImpl {
       // would wait for a read of a folder that no longer has the mail
       // (takeOverRow re-folds).
       await _state.dropAckedFlagsAt(current.id, vanishedFrom);
-      // The user's acked move that put the mail where it vanished from is
-      // done. Kept, the UID rewrite below pointed it at the copy's place,
-      // as a move out of there not confirmed yet: the row showed in the
-      // folder the mail had left, and a change of it sent there dropped the
-      // row (stale-answer fuzz seed 72904).
-      await _state.dropAckedMovesInto(current.id, vanishedFrom);
       // The copy's server facts, the read/star/snooze state with the read
       // stamp it was read under included. The changes of both rows (the
       // copy's now point here) fold over it: a flag the user changed on

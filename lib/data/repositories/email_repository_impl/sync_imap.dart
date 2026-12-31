@@ -1828,6 +1828,7 @@ extension _SyncImap on EmailRepositoryImpl {
           row: row,
           copy: copy,
           vanishedFrom: mailboxPath,
+          readSeq: read.seq,
         );
         if (carried.dropped case final dropped?) {
           _logMovedRowCarriedOver(
@@ -1851,6 +1852,7 @@ extension _SyncImap on EmailRepositoryImpl {
           row: row,
           copy: byMessageId,
           vanishedFrom: mailboxPath,
+          readSeq: read.seq,
         );
         if (carried.dropped case final dropped?) {
           _logForeignMoveAdopted(
