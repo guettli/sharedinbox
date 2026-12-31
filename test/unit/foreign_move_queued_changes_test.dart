@@ -78,6 +78,34 @@ void main() {
   Map<String, dynamic> payloadOf(PendingChangeRow change) =>
       jsonDecode(change.payload) as Map<String, dynamic>;
 
+  // The mail sits in Archive with the user's move there acked. Another client
+  // moves it on to Jobs and the user stars it: the star misses, then Archive
+  // finds the mail gone, Jobs adopts the row, and the star lands in Jobs.
+  Future<void> starFollowsMoveOnToJobs(String id) async {
+    server.moveElsewhere('a@test', 'Jobs');
+    await emails.setFlag(id, flagged: true);
+    await flush();
+    expect(server.find('a@test')!.message.flagged, isFalse);
+
+    // Source first: Archive finds it gone, Jobs adopts the row.
+    await sync('Archive');
+    await sync('Jobs');
+    final payload = payloadOf((await unsettledChanges(db)).single);
+    expect(
+      (payload['mailboxPath'], payload['uid'], payload['srcVanished']),
+      ('Jobs', 1, null),
+    );
+
+    await flush();
+
+    final onServer = server.find('a@test')!;
+    expect((onServer.folder.path, onServer.message.flagged), ('Jobs', true));
+    expect(await unsettledChanges(db), isEmpty);
+    final e = await rowOfA();
+    expect((e.id, e.mailboxPath, e.isFlagged), (id, 'Jobs', true));
+    expect(await rigProblems(), isEmpty);
+  }
+
   group('#1326: a flag change queued before another client moved the mail', () {
     setUp(open);
 
@@ -161,6 +189,22 @@ void main() {
       await flush();
       expect(server.find('a@test')!.message.seen, isTrue);
       expect(await unsettledChanges(db), isEmpty);
+    });
+
+    // Seed 71432 of the stale-answer fuzz (see #1402): the user's own acked
+    // move into Archive does not explain the mail vanishing from Archive.
+    // The row waited for nothing, the other folder's sync stored a second
+    // row, and the star stayed behind at the old UID until it failed.
+    test('after the user moved it there (move acked, not yet confirmed)',
+        () async {
+      final id = (await rowOfA()).id;
+      await emails.moveEmail(id, 'Archive');
+      await flush();
+      final moved = await rowOfA();
+      expect((moved.srvMailboxPath, moved.srvUid), ('Archive', 2));
+      expect([for (final c in await rigOps()) c.state], ['acked']);
+
+      await starFollowsMoveOnToJobs(id);
     });
 
     test('fails visibly when the mail was deleted elsewhere', () async {
@@ -304,6 +348,32 @@ void main() {
       expect(await unsettledChanges(db), isEmpty);
       final e = await rowOfA();
       expect((e.id, e.mailboxPath), (id, 'Jobs'));
+    });
+
+    // A move the other client made first is rewritten to its own
+    // destination and acked as already done: it takes the mail out of
+    // nowhere, so it does not explain the mail vanishing from there later
+    // (#1497 review, see #1402).
+    test('a move acked as already in its destination explains no absence',
+        () async {
+      await open();
+      final id = (await rowOfA()).id;
+      await emails.setFlag(id, seen: true);
+      await emails.moveEmail(id, 'Archive');
+      server.moveElsewhere('a@test', 'Archive');
+
+      await flush();
+      await sync('INBOX');
+      await sync('Archive');
+      await flush();
+      final acked = (await rigOps()).singleWhere((c) => c.changeType == 'move');
+      final ackedPayload = payloadOf(acked);
+      expect(
+        (acked.state, ackedPayload['mailboxPath'], ackedPayload['dest']),
+        ('acked', 'Archive', 'Archive'),
+      );
+
+      await starFollowsMoveOnToJobs(id);
     });
 
     test(

@@ -277,7 +277,8 @@ still has (the Sent copy of a self-sent mail, another Gmail label) is not gone. 
 do not wait, as before: no Message-ID, no UID or one stamped with another UIDVALIDITY
 than the folder's (a stale duplicate, a row released by a UIDVALIDITY change), a row
 whose absence the user's own queued, sent or acked move, snooze or delete explains (its
-change settles it through the ops path), a row of All Mail (its mail vanishes when
+change settles it through the ops path; only one out of this folder explains it, not an
+acked move into it whose new UID was learnt), a row of All Mail (its mail vanishes when
 deleted) or Drafts (an edited draft comes back with the same Message-ID and another text),
 and every other absence (a removed folder, a JMAP `notFound`/`destroyed`/prune, a failed
 move). A row already gone (kept for a change after its wait ended) does not start a new
