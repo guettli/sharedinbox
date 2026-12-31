@@ -308,7 +308,9 @@ extension _ChangeFailures on EmailRepositoryImpl {
   /// moved it elsewhere), or whose source folder is gone. The row sits in the destination with its source
   /// UID, so there it would name whichever mail has that UID: sync would
   /// copy that mail's flags onto it, and the user's changes would act on
-  /// it (#1268). If the mail is in a third folder, sync shows it there.
+  /// it (#1268). If the mail is in a third folder, sync shows it there; a
+  /// row that already records it there (an earlier change moved it) is
+  /// kept, since that folder's fetch would not bring it back.
   /// The failed change itself stays on the Pending Changes screen; changes
   /// queued behind it find no mail and fail there too. Returns the row when
   /// it was deleted, or null (also when a change of it keeps it, hidden);
@@ -322,6 +324,13 @@ extension _ChangeFailures on EmailRepositoryImpl {
           ..where((t) => t.id.equals(failed.resourceId)))
         .getSingleOrNull();
     if (email == null || !_sameMessage(failed, email.messageId)) return null;
+    if (await _keptAtRecordedFolder(failed, email) case final folder?) {
+      log(
+        'Change ${failed.id} failed: keeping ${email.id}, recorded at UID '
+        '${email.srvUid} in $folder',
+      );
+      return null;
+    }
     // The server has no copy here: marked gone (hidden), and deleted only
     // when no change of it is left (clean-up rule); one with a change still
     // queued keeps its row and body until that change settles.
@@ -334,6 +343,50 @@ extension _ChangeFailures on EmailRepositoryImpl {
       email.threadId ?? email.id,
     );
     return deleted.contains(email.id) ? email : null;
+  }
+
+  /// The folder [email]'s row records its mail in when [failed] (a move,
+  /// snooze, unsnooze or delete that found the mail in neither its source
+  /// nor its destination) says nothing about that place, so
+  /// [_dropGoneRow] keeps the row; null when the row is to be dropped.
+  ///
+  /// That is a third folder, which an earlier change of the row (or of a
+  /// duplicate row merged into it) moved the mail to after [failed] was
+  /// queued (#1402). Sync would not show the mail there again: that
+  /// folder's fetch asks only for UIDs above its checkpoint, which already
+  /// covers the mail's. Not when the record may be out of date: [failed]
+  /// was queued behind a move whose new UID was not known yet, or one of
+  /// the user's own acked moves, snoozes or deletes took the mail away from
+  /// the recorded place (its new UID was never learnt).
+  Future<String?> _keptAtRecordedFolder(
+    PendingChangeRow failed,
+    Email email,
+  ) async {
+    final recorded = email.srvMailboxPath;
+    if (email.srvGone || email.srvUid == null || recorded == null) {
+      return null;
+    }
+    final payload = _decodePayload(failed);
+    if (payload == null || payload[_uidAfterMoveKey] == true) return null;
+    final addressed = payload['mailboxPath'] ?? payload['src'];
+    if (addressed is! String ||
+        recorded == addressed ||
+        recorded == payload['dest']) {
+      return null;
+    }
+    final acked = await (_db.select(_db.pendingChanges)
+          ..where(
+            (t) =>
+                t.resourceId.equals(email.id) &
+                t.state.equals(_ackedState) &
+                t.changeType.isIn(_placementChangeTypes),
+          ))
+        .get();
+    for (final op in acked) {
+      final p = _decodePayload(op);
+      if ((p?['mailboxPath'] ?? p?['src']) == recorded) return null;
+    }
+    return recorded;
   }
 
   /// App Log line for a row [_dropGoneRow] removed: the mail vanishes from

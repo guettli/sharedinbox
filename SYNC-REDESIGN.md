@@ -1005,7 +1005,14 @@ As implemented, phase 4 is two PRs:
      `markFolderGone` runs in one transaction and clears the UID only of the
      rows it marked that are still recorded in that folder. A failed move
      whose mail is in neither folder (`_dropGoneRow`) marks it gone too,
-     and it is deleted only without a change left. The warning is not
+     and it is deleted only without a change left; not when the row records
+     the mail in a third folder (an earlier change of it, or of a copy merged
+     into it, moved it there): the fetch of that folder would not bring it
+     back, its UID being below the checkpoint (#1402). Not when that record
+     may be out of date: the failed change was queued behind a move whose
+     new UID was unknown, or an acked move, snooze or delete of the row took
+     the mail from the recorded folder. `pending_change.message_gone` then
+     says where the row was kept (`keptAt`). The warning is not
      logged for a row whose only change is the user's own delete for good;
      a flush that cleans up a row whose failed change stays listed logs
      `pending_change.row_removed`. Force resync (whole account or one
