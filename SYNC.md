@@ -324,6 +324,15 @@ its folder notices that another client moved the mail. Sent to the UID the mail 
   FETCH` first), it settles as done without a command, with App Log warn
   `pending_change.delete_moot`: a mail another client restored from Trash stays where
   it is. Retry never points a delete at another row.
+  Known gap: a mail another client moves away between the delete's `UID STORE
+  +\Deleted` and its `EXPUNGE` takes the `\Deleted` along (a `MOVE` keeps the
+  flags). The delete settles as done, and the mail shows up where it went as
+  normal mail, still flagged; an `EXPUNGE` there by any client removes it. The
+  app cannot tell this from an expunge by UID alone (the UID is gone either way)
+  and does not look for the mail elsewhere. A later expunge by the app in the
+  mail's folder without UIDPLUS keeps it: it clears that `\Deleted` for the
+  `EXPUNGE` and sets it again after (`deleteAndExpungeUids`), as for any mail
+  another client flagged.
 - The App Log line of the carry-over names the folder the mail left (where the server
   had it), not the folder a queued move shows the row in.
 

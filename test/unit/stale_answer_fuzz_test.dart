@@ -128,6 +128,68 @@ void _knownBugs() {
     );
 
     test(
+      'a mail another client moved away while its delete for good was sent '
+      'keeps its \\Deleted, and a later expunge without UIDPLUS keeps the '
+      'mail (seed 72677)',
+      () async {
+        server = StatefulFakeImapServer(
+          uidValidityByFolder: {'INBOX': 11, 'Archive': 22, 'Trash': 33},
+          uidPlus: false,
+        )
+          ..deliver('Trash', 'a@test')
+          ..deliver('Trash', 'b@test');
+        await open();
+
+        // The user deletes a for good; another client moves it to the
+        // Archive between the delete's STORE and its EXPUNGE. The MOVE
+        // keeps the flag (SYNC.md §3, "Delete for good", known gap).
+        expect(await emails.deleteEmail((await row('a@test')).id), isNull);
+        var moved = false;
+        server.beforeAnswer = (command) async {
+          if (command == 'STORE (Trash)' && !moved) {
+            moved = true;
+            server.moveElsewhere('a@test', 'Archive');
+          }
+        };
+        await emails.flushPendingChanges(_account.id, 'pw');
+        server.beforeAnswer = null;
+        expect(moved, isTrue, reason: 'race not exercised');
+        expect(server.find('a@test')?.folder.path, 'Archive');
+        expect(server.find('a@test')!.message.flags, contains(r'\Deleted'));
+
+        // The app shows it there; the user moves it back to Trash and
+        // deletes b there for good.
+        await _syncCycle(emails);
+        await emails.moveEmail((await row('a@test')).id, 'Trash');
+        await _syncCycle(emails);
+        server.hits.clear();
+        expect(await emails.deleteEmail((await row('b@test')).id), isNull);
+        await _syncCycle(emails);
+
+        expect(server.find('b@test'), isNull);
+        expect(server.find('a@test')?.folder.path, 'Trash');
+        expect(
+          server.find('a@test')!.message.flags,
+          contains(r'\Deleted'),
+          reason: 'cleared for the EXPUNGE only, then restored',
+        );
+        expect(
+          [
+            for (final h in server.hits)
+              if (h.command.contains('Deleted') || h.command == 'EXPUNGE')
+                '${h.command} ${h.messageId}',
+          ],
+          [
+            r'STORE +\Deleted b@test',
+            r'STORE -\Deleted a@test',
+            'EXPUNGE b@test',
+            r'STORE +\Deleted a@test',
+          ],
+        );
+      },
+    );
+
+    test(
       "a move queued while the mail's earlier move is still queued does not "
       'hide the mail with that UID in the destination',
       () async {
@@ -1223,7 +1285,18 @@ class _FuzzRun {
       final touched = switch (hit.command) {
         r'STORE +\Seen' || r'STORE -\Seen' => intent.touchedSeen,
         r'STORE +\Flagged' || r'STORE -\Flagged' => intent.touchedFlagged,
-        r'STORE +\Deleted' || 'EXPUNGE' => intent.touchedExpunge,
+        // `-\Deleted` too: a delete for good takes its own `\Deleted` back
+        // when the EXPUNGE is refused (SYNC.md §6), and without UIDPLUS an
+        // EXPUNGE clears and restores the `\Deleted` of every other mail
+        // in the folder (RFC 4315 §1, [deleteAndExpungeUids]). The other
+        // client here never sets `\Deleted`, so such a mail got it from a
+        // delete for good whose target another client moved away before
+        // the EXPUNGE (SYNC.md §3, "Delete for good"). Whether the mail
+        // ends up gone or kept is checked by the intent, not here.
+        r'STORE +\Deleted' ||
+        r'STORE -\Deleted' ||
+        'EXPUNGE' =>
+          intent.touchedExpunge,
         // A move into or out of Junk, or into the Archive, sets the spam
         // labels it says first.
         r'STORE +$NotJunk' ||
