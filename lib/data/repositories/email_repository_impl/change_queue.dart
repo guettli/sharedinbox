@@ -809,8 +809,10 @@ extension _ChangeQueue on EmailRepositoryImpl {
   /// shown in a folder through a shadow and an acked move whose new UID
   /// was never learnt (all keep the source's UID; acting on it in the
   /// shown folder would hit another mail), and leaves alone an acked move
-  /// whose new location is recorded. Only a row without a recorded server
-  /// folder falls back to the queued moves into the payload's folder.
+  /// whose new location is recorded. A row in the payload's folder whose
+  /// UID was released (a UIDVALIDITY change) is marked too: its UID is from
+  /// the old numbering. Only a row without a recorded server folder falls
+  /// back to the queued moves into the payload's folder.
   Future<String> _markUidAfterQueuedMove(
     String resourceId,
     String payload,
@@ -825,12 +827,29 @@ extension _ChangeQueue on EmailRepositoryImpl {
     final path = map['mailboxPath'] ?? map['src'];
     if (path is! String) return payload;
     final srv = await (_db.selectOnly(_db.emails)
-          ..addColumns([_db.emails.srvMailboxPath])
+          ..addColumns([
+            _db.emails.srvMailboxPath,
+            _db.emails.srvUid,
+            _db.emails.srvLocationSeq,
+            _db.emails.srvJmapId,
+          ])
           ..where(_db.emails.id.equals(resourceId)))
         .getSingleOrNull();
     final srvPath = srv?.read(_db.emails.srvMailboxPath);
     if (srvPath != null) {
-      if (srvPath == path) return payload;
+      // In the payload's folder, but a read placed the row there and its
+      // UID was released since (srv_uid NULL): a UIDVALIDITY change, and
+      // no fetch found the mail again (gone, or not matched yet), or
+      // another mail took the location. The row's UID is from the old
+      // numbering, where it may name a mail that arrived since; stamped
+      // with the current UIDVALIDITY it would claim that mail, and the
+      // new-mail fetch skipped it as "pending move" for good (stale-answer
+      // fuzz seed 106). A row no read placed (srv_location_seq 0) keeps
+      // the UID it was stored with; a JMAP row has none.
+      final released = srv?.read(_db.emails.srvUid) == null &&
+          srv?.read(_db.emails.srvJmapId) == null &&
+          (srv?.read(_db.emails.srvLocationSeq) ?? 0) > 0;
+      if (srvPath == path && !released) return payload;
     } else {
       final moves = await (_db.select(_db.pendingChanges)
             ..where(
@@ -1144,7 +1163,13 @@ extension _ChangeQueue on EmailRepositoryImpl {
       if (moved?['uidValidity'] case final int validity) {
         payload['uidValidity'] = validity;
       }
-      if (!stillMoved) payload.remove(_uidAfterMoveKey);
+      // A cancelled move that was marked itself named a UID the source
+      // may give another mail (a row whose UID a UIDVALIDITY change
+      // released, [_markUidAfterQueuedMove]): the change pointed back
+      // there keeps the mark, or its stamp would claim that mail.
+      if (!stillMoved && moved?[_uidAfterMoveKey] != true) {
+        payload.remove(_uidAfterMoveKey);
+      }
       await (_db.update(_db.pendingChanges)
             ..where((t) => t.id.equals(change.id)))
           .write(PendingChangesCompanion(payload: Value(jsonEncode(payload))));

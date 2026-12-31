@@ -77,6 +77,7 @@ void main() {
   _fixedRaces();
   _knownBugs();
   _mergedCopies();
+  _races();
 }
 
 /// Races the fuzz found that the app handles; one deterministic case each,
@@ -751,6 +752,197 @@ void _knownBugs() {
         // One sync, well within the 15-minute reconcile interval.
         await emails.syncEmails(_account.id, 'INBOX');
         expect((await row('a@test')).isFlagged, isFalse);
+      },
+    );
+  });
+}
+
+/// Races the fuzz found, reduced to one deterministic case each; fixed, so
+/// they run like any other test.
+void _races() {
+  group('stale-answer fuzz races: outdated answers, renumbers', () {
+    late StatefulFakeImapServer server;
+    late AppDatabase db;
+    late EmailRepositoryImpl emails;
+
+    /// Opens the app on [server] (filled by the test) and syncs it once.
+    Future<void> open() async {
+      final app = await _openApp(server);
+      db = app.db;
+      emails = app.emails;
+      addTearDown(db.close);
+      await _syncCycle(emails);
+    }
+
+    Future<Email> row(String messageId) async =>
+        (await _rowsOf(db, messageId)).single;
+
+    setUp(() => server = _newServer());
+
+    test(
+      'mails moved while the searches for other mails of the same FETCH '
+      'answer are on their way do not fail the sync (seed 50)',
+      () async {
+        const mids = ['a@test', 'b@test', 'c@test'];
+        for (final mid in mids) {
+          server.deliver('Archive', mid);
+        }
+        await open();
+        // All into INBOX: their rows follow by COPYUID, and the next INBOX
+        // sync fetches their UIDs as new ones.
+        for (final mid in mids) {
+          await emails.moveEmail((await row(mid)).id, 'INBOX');
+        }
+        await emails.flushPendingChanges(_account.id, 'pw');
+
+        // The user files a mail again and a flush sends that: its row is
+        // placed after the FETCH answer was fixed, so the sync searches
+        // INBOX for it before writing it.
+        final filed = <String>[];
+        Future<void> fileNext() async {
+          final mid = mids[filed.length];
+          filed.add(mid);
+          await emails.moveEmail((await row(mid)).id, 'Archive');
+          await emails.flushPendingChanges(_account.id, 'pw');
+        }
+
+        server.beforeAnswer = (command) async {
+          if (filed.isEmpty && command == 'FETCH headers (INBOX)') {
+            await fileNext();
+          } else if (filed.isNotEmpty &&
+              filed.length < mids.length &&
+              command.startsWith('SEARCH HEADER Message-ID') &&
+              command.contains(filed.last) &&
+              command.endsWith('(INBOX)')) {
+            // While the search for the mail filed last is on its way, the
+            // next one goes the same way: a mail of the answer placed after
+            // the searches were chosen.
+            await fileNext();
+          }
+        };
+        // Threw "The FETCH answer for INBOX is outdated".
+        await emails.syncEmails(_account.id, 'INBOX');
+        server.beforeAnswer = null;
+
+        expect(filed, mids, reason: 'race not exercised');
+        for (final mid in mids) {
+          expect(server.find(mid)?.folder.path, 'Archive');
+          final rows = await _rowsOf(db, mid);
+          expect(rows, hasLength(1), reason: mid);
+          expect(rows.single.mailboxPath, 'Archive', reason: mid);
+        }
+        await _syncCycle(emails);
+        for (final mid in mids) {
+          final r = await row(mid);
+          expect(
+            (r.mailboxPath, r.srvMailboxPath, r.srvUid),
+            ('Archive', 'Archive', server.find(mid)!.message.uid),
+            reason: mid,
+          );
+        }
+      },
+    );
+
+    test(
+      'a move queued from a renumbered folder with the UID of a mail gone '
+      'from it does not hide a new mail with that UID (seed 106)',
+      () async {
+        server.deliver('INBOX', 'a@test');
+        await open();
+        final id = (await row('a@test')).id;
+        expect((await row('a@test')).srvUid, 1);
+
+        // Another client expunges a; the user, not knowing, files it to
+        // Trash (queued). Then the server renumbers the INBOX: its sync
+        // releases a's UID, and the row stays for its queued move.
+        server.expungeElsewhere('a@test');
+        await emails.moveEmail(id, 'Trash');
+        server.renumberFolder('INBOX', 1011);
+        await emails.syncEmails(_account.id, 'INBOX');
+        expect(
+          (await row('a@test')).srvUid,
+          isNull,
+          reason: 'race not exercised: the row kept a UID',
+        );
+        final checkpoint = await (db.select(db.syncStates)
+              ..where((t) => t.resourceType.equals('IMAP:INBOX')))
+            .getSingle();
+        expect(
+          (jsonDecode(checkpoint.state) as Map<String, dynamic>)['uidValidity'],
+          1011,
+          reason: 'race not exercised: the INBOX checkpoint is not renumbered',
+        );
+
+        // The user moves it back to the Inbox and on to the Archive: the
+        // second move is queued from INBOX with a's UID from the old
+        // numbering.
+        await emails.moveEmail(id, 'INBOX');
+        await emails.moveEmail(id, 'Archive');
+        // A new mail gets that UID in the renumbered INBOX.
+        final b = server.deliver('INBOX', 'b@test');
+        expect(b.uid, 1, reason: 'race not exercised');
+
+        // It was skipped as "pending move", and the checkpoint moved past
+        // it: never fetched.
+        await emails.syncEmails(_account.id, 'INBOX');
+        expect(await _rowsOf(db, 'b@test'), hasLength(1));
+        await _syncCycle(emails);
+        expect(server.find('b@test')?.folder.path, 'INBOX');
+        final r = await row('b@test');
+        expect(
+          (r.mailboxPath, r.srvMailboxPath, r.srvUid),
+          ('INBOX', 'INBOX', 1),
+        );
+      },
+    );
+
+    test(
+      'Undo of a move from a renumbered folder keeps a star queued behind it '
+      'off a new mail with the old UID',
+      () async {
+        server.deliver('INBOX', 'a@test');
+        await open();
+        final id = (await row('a@test')).id;
+
+        // INBOX is renumbered after another client expunged a. The state a
+        // renumber's full fetch leaves before a fetch matches the row
+        // again: the row released (no UID, shown in INBOX, nothing
+        // queued) and the checkpoint on the new UIDVALIDITY.
+        server
+          ..expungeElsewhere('a@test')
+          ..renumberFolder('INBOX', 1011);
+        await EmailStateWriter(db).releaseFolderForRematch(
+          _account.id,
+          'INBOX',
+          exceptUidValidity: 1011,
+        );
+        await (db.update(db.syncStates)
+              ..where((t) => t.resourceType.equals('IMAP:INBOX')))
+            .write(
+          SyncStatesCompanion(
+            state: Value(jsonEncode({'uidValidity': 1011, 'lastUid': 0})),
+          ),
+        );
+        final released = await row('a@test');
+        expect(
+          (released.mailboxPath, released.srvUid),
+          ('INBOX', null),
+          reason: 'race not exercised',
+        );
+
+        // Move to the Archive, star it there, Undo the move: the star acts
+        // in INBOX again, where a's UID 1 now names b.
+        await emails.moveEmail(id, 'Archive');
+        await emails.setFlag(id, flagged: true);
+        expect(await emails.cancelPendingChange(id, 'move'), isTrue);
+        final b = server.deliver('INBOX', 'b@test');
+        expect(b.uid, 1, reason: 'race not exercised');
+
+        await emails.flushPendingChanges(_account.id, 'pw');
+        expect(server.find('b@test')!.message.flagged, isFalse);
+        await _syncCycle(emails);
+        expect(server.find('b@test')!.message.flagged, isFalse);
+        expect((await row('b@test')).isFlagged, isFalse);
       },
     );
   });
