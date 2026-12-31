@@ -755,6 +755,59 @@ void _knownBugs() {
     );
 
     test(
+      'a move queued from a renumbered folder with the UID of a mail gone '
+      'from it does not hide a new mail with that UID (seed 106)',
+      () async {
+        server.deliver('INBOX', 'a@test');
+        await open();
+        final id = (await row('a@test')).id;
+        expect((await row('a@test')).srvUid, 1);
+
+        // Another client expunges a; the user, not knowing, files it to
+        // Trash (queued). Then the server renumbers the INBOX: its sync
+        // releases a's UID, and the row stays for its queued move.
+        server.expungeElsewhere('a@test');
+        await emails.moveEmail(id, 'Trash');
+        server.renumberFolder('INBOX', 1011);
+        await emails.syncEmails(_account.id, 'INBOX');
+        expect(
+          (await row('a@test')).srvUid,
+          isNull,
+          reason: 'race not exercised: the row kept a UID',
+        );
+        final checkpoint = await (db.select(db.syncStates)
+              ..where((t) => t.resourceType.equals('IMAP:INBOX')))
+            .getSingle();
+        expect(
+          (jsonDecode(checkpoint.state) as Map<String, dynamic>)['uidValidity'],
+          1011,
+          reason: 'race not exercised: the INBOX checkpoint is not renumbered',
+        );
+
+        // The user moves it back to the Inbox and on to the Archive: the
+        // second move is queued from INBOX with a's UID from the old
+        // numbering.
+        await emails.moveEmail(id, 'INBOX');
+        await emails.moveEmail(id, 'Archive');
+        // A new mail gets that UID in the renumbered INBOX.
+        final b = server.deliver('INBOX', 'b@test');
+        expect(b.uid, 1, reason: 'race not exercised');
+
+        // It was skipped as "pending move", and the checkpoint moved past
+        // it: never fetched.
+        await emails.syncEmails(_account.id, 'INBOX');
+        expect(await _rowsOf(db, 'b@test'), hasLength(1));
+        await _syncCycle(emails);
+        expect(server.find('b@test')?.folder.path, 'INBOX');
+        final r = await row('b@test');
+        expect(
+          (r.mailboxPath, r.srvMailboxPath, r.srvUid),
+          ('INBOX', 'INBOX', 1),
+        );
+      },
+    );
+
+    test(
       'mails moved while the searches for other mails of the same FETCH '
       'answer are on their way do not fail the sync (seed 50)',
       () async {
