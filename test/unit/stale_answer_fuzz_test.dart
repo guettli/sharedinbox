@@ -760,7 +760,7 @@ void _knownBugs() {
 /// Races the fuzz found, reduced to one deterministic case each; fixed, so
 /// they run like any other test.
 void _races() {
-  group('races found by the stale-answer fuzz', () {
+  group('stale-answer fuzz races: outdated answers, renumbers', () {
     late StatefulFakeImapServer server;
     late AppDatabase db;
     late EmailRepositoryImpl emails;
