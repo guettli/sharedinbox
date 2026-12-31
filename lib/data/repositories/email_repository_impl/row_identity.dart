@@ -490,6 +490,12 @@ extension _RowIdentity on EmailRepositoryImpl {
       // would wait for a read of a folder that no longer has the mail
       // (takeOverRow re-folds).
       await _state.dropAckedFlagsAt(current.id, vanishedFrom);
+      // The user's acked move that put the mail where it vanished from is
+      // done. Kept, the UID rewrite below pointed it at the copy's place,
+      // as a move out of there not confirmed yet: the row showed in the
+      // folder the mail had left, and a change of it sent there dropped the
+      // row (stale-answer fuzz seed 72904).
+      await _state.dropAckedMovesInto(current.id, vanishedFrom);
       // The copy's server facts, the read/star/snooze state with the read
       // stamp it was read under included. The changes of both rows (the
       // copy's now point here) fold over it: a flag the user changed on

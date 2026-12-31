@@ -2251,6 +2251,33 @@ class EmailStateWriter {
     return dropped;
   }
 
+  /// Drops the acked moves, snoozes and unsnoozes of row [emailId] that put
+  /// its mail into [folder], which no longer has it (another client moved
+  /// it on; the row carries over to its new place): the server did what
+  /// they asked, and the row recorded the mail there, so nothing is left to
+  /// confirm. Kept, such a move folded the row back into [folder] (where
+  /// the server no longer has the mail) until two reads contradicted it,
+  /// and a change the user made meanwhile was sent to [folder], found the
+  /// mail in neither folder and dropped the row (stale-answer fuzz seed
+  /// 72904). Returns whether one was dropped; the caller re-folds.
+  Future<bool> dropAckedMovesInto(String emailId, String folder) async {
+    final ops = await (_db.select(_db.pendingChanges)
+          ..where(
+            (t) =>
+                t.resourceId.equals(emailId) &
+                t.state.equals('acked') &
+                t.changeType.isIn(const ['move', 'snooze', 'unsnooze']),
+          ))
+        .get();
+    var dropped = false;
+    for (final op in ops) {
+      if (_payloadOf(op)?['dest'] != folder) continue;
+      await _dropOp(op);
+      dropped = true;
+    }
+    return dropped;
+  }
+
   Future<void> _dropOp(PendingChangeRow op) =>
       (_db.delete(_db.pendingChanges)..where((t) => t.id.equals(op.id))).go();
 

@@ -161,6 +161,57 @@ void _fixedRaces() {
       },
     );
 
+    test(
+      "a mail another client moved out of the folder the user's acked move "
+      'put it in shows where it went, and a later move of it is sent from '
+      'there (seed 72904)',
+      () async {
+        server = _newServer()..deliver('Archive', 'a@test');
+        await open();
+
+        // The user moves it to Trash; the MOVE is acked and its COPYUID
+        // records the mail there. No read of Trash has confirmed it yet.
+        await emails.moveEmail((await row('a@test')).id, 'Trash');
+        await emails.flushPendingChanges(_account.id, 'pw');
+        expect((await row('a@test')).srvMailboxPath, 'Trash');
+        final acked = await (db.select(db.pendingChanges)
+              ..where((t) => t.state.equals('acked')))
+            .get();
+        expect(
+          acked.map((c) => c.changeType),
+          ['move'],
+          reason: 'race not exercised: the move is not waiting for a read',
+        );
+
+        // Another client moves it back to the Archive. The Archive's sync
+        // stores it as a new row; Trash's finds it gone and carries the
+        // row over to the Archive (Message-ID match, #1313).
+        server.moveElsewhere('a@test', 'Archive');
+        await emails.syncEmails(_account.id, 'Archive');
+        await emails.syncEmails(_account.id, 'Trash');
+        final a = await row('a@test');
+        expect(a.srvMailboxPath, 'Archive');
+        expect(
+          a.mailboxPath,
+          'Archive',
+          reason: 'the acked move to Trash is done; the mail left Trash',
+        );
+
+        // The user moves it to the Inbox: sent from the Archive, it lands.
+        await emails.moveEmail(a.id, 'INBOX');
+        await _syncCycle(emails);
+        await _syncCycle(emails);
+        expect(server.find('a@test')?.folder.path, 'INBOX');
+        expect((await row('a@test')).mailboxPath, 'INBOX');
+        expect(
+          await (db.select(db.pendingChanges)
+                ..where((t) => t.state.equals('failed')))
+              .get(),
+          isEmpty,
+        );
+      },
+    );
+
     test('the fuzz accepts a cleared \\Deleted only when it is explained', () {
       List<String> check(
         List<String> commands, {
